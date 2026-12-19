@@ -1,5 +1,6 @@
-"""Dựng index.html HyperFrames cho video dọc 9:16: nền ảnh/clip toàn khung, phụ đề theo cụm từ ở vùng dưới,
-tiêu đề cảnh ở trên, nhiều phong cách phụ đề, chuyển cảnh và chuyển động máy quay.
+"""Dựng index.html HyperFrames: Shorts dọc 9:16 hoặc video dài ngang 16:9 (thẻ chương, phụ đề 1 dòng chữ lớn dễ đọc
+cho người lớn tuổi). Nền ảnh/clip toàn khung, phụ đề theo cụm từ ở vùng dưới, tiêu đề cảnh ở trên, nhiều phong cách
+phụ đề, chuyển cảnh và chuyển động máy quay. Xuất kèm subtitles.srt.
 
 Tham khảo registry HyperFrames: caption-pill-karaoke, caption-highlight, caption-kinetic-slam,
 organic-light-leak-overlay, transitions-push/scale/light (viết lại gọn trong một timeline GSAP).
@@ -27,6 +28,7 @@ STYLES = {
     "minimal": (6, "Chữ thanh, hiện dần từng từ, gạch chân từ đang đọc (lower-third tinh gọn)"),
 }
 TRANSITIONS = ["fade", "push", "zoom", "flash", "leak", "slide"]
+TRANSITIONS_LONG = ["fade", "leak", "zoom", "fade", "slide", "leak"]  # video dài: nhịp êm, không chớp
 MOVES = ["zoom-in", "pan-left", "zoom-out", "pan-up", "pan-right", "zoom-in"]
 PUNCT = re.compile(r"[,.;:!?…]+[\"')\]]*$")
 
@@ -118,12 +120,24 @@ def is_hl(word: str, highlight: list[str]) -> bool:
 
 
 # ---------------------------------------------------------------- dựng
+def srt_time(t: float) -> str:
+    t = max(0.0, t)
+    return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round(t % 1 * 1000)) % 1000:03d}"
+
+
 def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, art_for, log) -> str:
     style = getattr(args, "style", None) or "karaoke"
     if style not in STYLES:
         style = "karaoke"
-    max_words = STYLES[style][0]
+    long = script.get("format") == "long"
+    W, H = (1920, 1080) if long else (1080, 1920)
+    max_words = 9 if long and style != "bold" else STYLES[style][0]
+    max_chars = 42 if long else 24
+    trans_list = TRANSITIONS_LONG if long else TRANSITIONS
+    zoom = 1.07 if long else 1.12
     trans_mode = getattr(args, "transition", None) or "mix"
+    cues: list[tuple[float, float, str]] = []
+    chap_no = 0
     scenes, tms = script["scenes"], timing["scenes"]
     n = len(scenes)
     total = timing["total"]
@@ -139,7 +153,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         md = round(media_end - s, 3)
         track = 2 if i % 2 == 0 else 8
         kind, src, inner = art_for(i, sc)
-        z = 10 + i
+        z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
         if kind in ("video", "img"):
             uses_media = True
             tag = (f'<video id="a{i}" class="bg clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
@@ -148,11 +162,16 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                    f'data-track-index="{track}" src="{src}" alt="" />')
             html.append(tag)
             move = MOVES[i % len(MOVES)]
+            z1, pan = zoom, (2 if long else 3)
+            z0 = 1.0
+            if kind == "video" and long:
+                # clip Veo 16:9 có chữ "Veo" sát góc dưới-phải (~1882,1049): luôn phóng >= 1.10 để góc đó nằm ngoài khung
+                z0, z1 = 1.10, 1.13
             frm, to = {
-                "zoom-in": ("scale:1.0", "scale:1.12"), "zoom-out": ("scale:1.14", "scale:1.0"),
-                "pan-left": ("scale:1.12, xPercent:3", "scale:1.12, xPercent:-3"),
-                "pan-right": ("scale:1.12, xPercent:-3", "scale:1.12, xPercent:3"),
-                "pan-up": ("scale:1.12, yPercent:2.5", "scale:1.12, yPercent:-2.5"),
+                "zoom-in": (f"scale:{z0}", f"scale:{z1}"), "zoom-out": (f"scale:{z1 + 0.02}", f"scale:{z0}"),
+                "pan-left": (f"scale:{z1}, xPercent:{pan}", f"scale:{z1}, xPercent:-{pan}"),
+                "pan-right": (f"scale:{z1}, xPercent:-{pan}", f"scale:{z1}, xPercent:{pan}"),
+                "pan-up": (f"scale:{z1}, yPercent:{pan * 0.8}", f"scale:{z1}, yPercent:-{pan * 0.8}"),
             }[move]
             js.append(f"tl.fromTo('#a{i}', {{{frm}}}, {{{to}, duration:{md:.2f}, ease:'none'}}, {s});")
         else:
@@ -164,16 +183,16 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
 
         # chuyển cảnh vào cảnh i (từ cảnh i-1)
         if i > 0:
-            t = TRANSITIONS[(i - 1) % len(TRANSITIONS)] if trans_mode == "mix" else trans_mode
+            t = trans_list[(i - 1) % len(trans_list)] if trans_mode == "mix" else trans_mode
             at = s - 0.05
             if t == "fade":
                 js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {at});")
             elif t == "push":
-                js.append(f"tl.fromTo('#a{i}', {{y:1920}}, {{y:0, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
-                js.append(f"tl.to('#a{i - 1}', {{y:-560, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
+                js.append(f"tl.fromTo('#a{i}', {{y:{H}}}, {{y:0, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
+                js.append(f"tl.to('#a{i - 1}', {{y:-{int(H * 0.29)}, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
             elif t == "slide":
-                js.append(f"tl.fromTo('#a{i}', {{x:1080}}, {{x:0, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
-                js.append(f"tl.to('#a{i - 1}', {{x:-380, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
+                js.append(f"tl.fromTo('#a{i}', {{x:{W}}}, {{x:0, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
+                js.append(f"tl.to('#a{i - 1}', {{x:-{int(W * 0.35)}, duration:{XFADE}, ease:'power3.inOut'}}, {at});")
             elif t == "zoom":
                 js.append(f"tl.fromTo('#a{i}', {{opacity:0, filter:'blur(18px)'}}, {{opacity:1, filter:'blur(0px)', "
                           f"duration:{XFADE}, ease:'power2.out'}}, {at});")
@@ -187,6 +206,19 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 js.append(f"tl.fromTo('#leak', {{opacity:0, xPercent:-15}}, {{opacity:0.85, xPercent:5, duration:0.45, "
                           f"ease:'sine.out'}}, {s - 0.3});")
                 js.append(f"tl.to('#leak', {{opacity:0, xPercent:15, duration:0.6, ease:'sine.in'}}, {s + 0.15});")
+
+        # thẻ chương (video dài): "PHẦN n" + tên chương, trượt vào rồi lui
+        chap = (sc.get("chapter") or "").strip()
+        if long and chap and i > 0:
+            chap_no += 1
+            cd = round(min(3.6, max(1.6, (nxt if not last else total) - s - 0.3)), 3)
+            html.append(f'<div id="ch{i}" class="chap clip" data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
+                        f'<span class="cn">PHẦN {chap_no}</span><span class="ctitle">{esc(chap)}</span></div>')
+            js.append(f"tl.fromTo('#ch{i}', {{xPercent:-115, opacity:0}}, {{xPercent:0, opacity:1, duration:0.6, "
+                      f"ease:'power3.out'}}, {s + 0.2:.3f});")
+            js.append(f"tl.fromTo('#ch{i} .ctitle', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.5, ease:'power2.out'}}, "
+                      f"{s + 0.45:.3f});")
+            js.append(f"tl.to('#ch{i}', {{xPercent:-115, opacity:0, duration:0.45, ease:'power2.in'}}, {s + 0.15 + cd - 0.5:.3f});")
 
         # tiêu đề cảnh (chữ lớn phía trên)
         big = (sc.get("big") or "").strip()
@@ -203,7 +235,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         # phụ đề theo cụm
         words = sc["text"].split()
         wt = word_times(words, job / "audio" / f"s{i}.mp3", tm["dur"])
-        groups = group_words(words, max_words)
+        groups = group_words(words, max_words, max_chars)
         hl = sc.get("highlight", [])
         for g, idx in enumerate(groups):
             g0 = s + wt[idx[0]][0] - 0.06
@@ -214,6 +246,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 cls = "w hl" if is_hl(words[k], hl) else "w"
                 spans.append(f'<span class="{cls}" id="{gid}w{k}">{esc(words[k])}</span>')
             gd = round(max(0.2, g1 - g0), 3)
+            cues.append((g0 + 0.06, g0 + gd, " ".join(words[k] for k in idx)))
             html.append(f'<div id="{gid}" class="cap clip" data-start="{g0:.3f}" data-duration="{gd}" data-track-index="3">'
                         f'<div class="capin">{" ".join(spans)}</div></div>')
             side = -1 if g % 2 == 0 else 1
@@ -250,8 +283,13 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             f'<div id="leak" class="clip" data-start="0" data-duration="{total}" data-track-index="10"></div>',
             f'<div id="topshade" class="clip" data-start="0" data-duration="{total}" data-track-index="5"></div>',
             f'<div id="botshade" class="clip" data-start="0" data-duration="{total}" data-track-index="5"></div>',
-            f'<div id="progress" class="clip" data-start="0" data-duration="{total}" data-track-index="11"></div>']
-    js.append(f"tl.fromTo('#progress', {{scaleX:0}}, {{scaleX:1, duration:{total}, ease:'none'}}, 0);")
+            ]
+    if not long:  # thanh tiến độ chỉ hợp với Shorts
+        body.append(f'<div id="progress" class="clip" data-start="0" data-duration="{total}" data-track-index="11"></div>')
+        js.append(f"tl.fromTo('#progress', {{scaleX:0}}, {{scaleX:1, duration:{total}, ease:'none'}}, 0);")
+    # phụ đề .srt (đăng kèm YouTube: dễ xem cho người nghe kém, tốt cho tìm kiếm)
+    srt = [f"{k}\n{srt_time(a)} --> {srt_time(b)}\n{t}\n" for k, (a, b, t) in enumerate(cues, 1)]
+    (job / "subtitles.srt").write_text("\n".join(srt), encoding="utf-8")
     if brand.get("html"):
         body.append(brand["html"].replace("__TOTAL__", f"{total}"))
     if uses_media:
@@ -259,15 +297,17 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         body.append(f'<div id="ailabel" class="clip" data-start="0" data-duration="{total}" data-track-index="7">{label}</div>')
     html = body + html
 
-    return (TEMPLATE.replace("__TOTAL__", f"{total}").replace("__BODY__", "\n      ".join(html))
+    return (TEMPLATE.replace("__LAYOUT__", LANDSCAPE_CSS if long else PORTRAIT_CSS)
+            .replace("__RES__", "landscape" if long else "portrait").replace("__W__", str(W)).replace("__H__", str(H))
+            .replace("__TOTAL__", f"{total}").replace("__BODY__", "\n      ".join(html))
             .replace("__JS__", "\n      ".join(js)).replace("__STYLE__", style))
 
 
 TEMPLATE = """<!doctype html>
-<html lang="vi" data-resolution="portrait">
+<html lang="vi" data-resolution="__RES__">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=1080, height=1920" />
+    <meta name="viewport" content="width=__W__, height=__H__" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;700;800;900&display=swap" rel="stylesheet" />
@@ -275,61 +315,50 @@ TEMPLATE = """<!doctype html>
     <style>
       :root { --ground:#0b1020; --ink:#fff; --accent:#ffb703; --font:"Be Vietnam Pro", Arial, sans-serif; }
       * { margin:0; padding:0; box-sizing:border-box; }
-      html, body { width:1080px; height:1920px; overflow:hidden; background:var(--ground); }
+      html, body { width:__W__px; height:__H__px; overflow:hidden; background:var(--ground); }
       #root { position:relative; width:100%; height:100%; font-family:var(--font); color:var(--ink); overflow:hidden;
               background: radial-gradient(120% 80% at 50% 20%, #1b2a5c 0%, #0b1020 70%); }
-      .bg { position:absolute; left:0; top:0; width:1080px; height:1920px; object-fit:cover; transform-origin:50% 50%; }
-      .bgart { position:absolute; left:0; top:0; width:1080px; height:1920px; display:flex; align-items:center;
+      .bg { position:absolute; left:0; top:0; width:__W__px; height:__H__px; object-fit:cover; transform-origin:50% 50%; }
+      .bgart { position:absolute; left:0; top:0; width:__W__px; height:__H__px; display:flex; align-items:center;
                justify-content:center; background: radial-gradient(120% 80% at 50% 35%, #1b2a5c 0%, #0b1020 70%); }
-      .bgart svg { width:900px; height:506px; margin-top:-120px; }
-      /* chỉ tối ở mép trên/dưới: giữa khung để trống cho hình */
-      #topshade { position:absolute; left:0; top:0; width:1080px; height:720px; z-index:40; pointer-events:none;
-                  background:linear-gradient(to bottom, rgba(5,8,20,.72) 0%, rgba(5,8,20,.45) 45%, rgba(5,8,20,0) 100%); }
-      #botshade { position:absolute; left:0; bottom:0; width:1080px; height:860px; z-index:40; pointer-events:none;
-                  background:linear-gradient(to top, rgba(5,8,20,.55) 0%, rgba(5,8,20,.5) 40%, rgba(5,8,20,0) 100%); }
       #flash { position:absolute; inset:0; background:#fff; opacity:0; z-index:60; }
       #leak { position:absolute; inset:-15%; opacity:0; z-index:61; mix-blend-mode:screen; filter:blur(30px);
               background: radial-gradient(ellipse 45% 70% at 15% 55%, rgba(255,214,150,.95), transparent 60%),
                           radial-gradient(ellipse 50% 60% at 80% 35%, rgba(255,90,60,.7), transparent 70%); }
-      #progress { position:absolute; left:0; top:0; width:1080px; height:10px; background:var(--accent); z-index:70;
-                  transform-origin:0 50%; }
-      .kick { position:absolute; top:372px; left:120px; right:200px; z-index:50; overflow:hidden; padding-bottom:22px; }
-      .kick .kt { display:block; font-size:80px; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
+      .kick { position:absolute; z-index:50; overflow:hidden; padding-bottom:22px; }
+      .kick .kt { display:block; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
                   color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.6); }
-      .kick .kbar { position:absolute; left:0; bottom:0; width:150px; height:12px; border-radius:6px;
-                    background:var(--accent); transform-origin:0 50%; }
-      /* phụ đề: đáy vùng an toàn chung TikTok/Reels/Shorts (y <= 1248, x 120-780 vì cột nút bên phải) */
-      .cap { position:absolute; left:130px; width:630px; top:1018px; height:222px; z-index:50; overflow:visible;
+      .kick .kbar { position:absolute; left:0; bottom:0; border-radius:6px; background:var(--accent); transform-origin:0 50%; }
+      .cap { position:absolute; z-index:50; overflow:visible;
              display:flex; align-items:flex-end; justify-content:center; text-align:center; }
       .capin { display:inline-block; line-height:1.18; }
       .w { display:inline-block; margin:0 0.07em; }
-      .style-karaoke .capin { font-size:68px; font-weight:900; color:#fff;
-             -webkit-text-stroke:3px #000; paint-order:stroke fill; text-shadow:0 6px 0 rgba(0,0,0,.55); }
+      .style-karaoke .capin { font-weight:900; color:#fff; -webkit-text-stroke:3px #000; paint-order:stroke fill;
+             text-shadow:0 6px 0 rgba(0,0,0,.55); }
       .style-karaoke .w.hl { color:var(--accent); }
-      .style-pill .capin { font-size:54px; font-weight:800; color:#fff; background:rgba(10,12,24,.82);
+      .style-pill .capin { font-weight:800; color:#fff; background:rgba(10,12,24,.82);
              padding:14px 22px; border-radius:26px; box-shadow:0 10px 40px rgba(0,0,0,.45); }
       .style-pill .w { padding:2px 10px; border-radius:12px; }
       .style-pill .w.hl { color:var(--accent); }
-      .style-bold .capin { font-size:96px; font-weight:900; text-transform:uppercase; color:#fff; line-height:1.02;
+      .style-bold .capin { font-weight:900; text-transform:uppercase; color:#fff; line-height:1.02;
              -webkit-text-stroke:4px #000; paint-order:stroke fill; text-shadow:0 10px 0 rgba(0,0,0,.5); }
       .style-bold .w.hl { color:var(--accent); }
-      .style-minimal .capin { font-size:58px; font-weight:800; color:#fff; padding:10px 18px; border-radius:18px;
+      .style-minimal .capin { font-weight:800; color:#fff; padding:10px 18px; border-radius:18px;
              background:rgba(5,8,20,.38); text-shadow:0 2px 3px rgba(0,0,0,.9), 0 4px 24px rgba(0,0,0,.85); }
       .style-minimal .w { --u:0; background:linear-gradient(var(--accent),var(--accent)) no-repeat 0 100% /
              calc(var(--u) * 100%) 6px; padding-bottom:6px; }
       .style-minimal .w.hl { color:var(--accent); }
-      /* logo kênh: tâm (910,1762), đường kính 150px: phủ vùng dấu ✦ của Flow */
-      #brand { position:absolute; left:835px; top:1687px; width:150px; height:150px; border-radius:50%; overflow:hidden;
-               z-index:80; background:#0b1020; box-shadow:0 6px 22px rgba(0,0,0,.55); border:4px solid rgba(255,255,255,.85); }
+      #brand { position:absolute; border-radius:50%; overflow:hidden; z-index:80; background:#0b1020;
+               box-shadow:0 6px 22px rgba(0,0,0,.55); border:4px solid rgba(255,255,255,.85); }
       #brand img { width:100%; height:100%; object-fit:cover; display:block; }
-      #brand.mono { background:var(--accent); color:#0b1020; font-size:76px; font-weight:800;
-                    display:flex; align-items:center; justify-content:center; }
-      #ailabel { position:absolute; left:120px; top:294px; z-index:80; padding:5px 16px; border-radius:999px;
-                 font-size:28px; font-weight:600; color:#fff; background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.35); }
+      #brand.mono { background:var(--accent); color:#0b1020; font-weight:800; display:flex; align-items:center; justify-content:center; }
+      #ailabel { position:absolute; z-index:80; padding:5px 16px; border-radius:999px; font-weight:600; color:#fff;
+                 background:rgba(0,0,0,.45); border:1px solid rgba(255,255,255,.35); }
+__LAYOUT__
     </style>
   </head>
   <body>
-    <div id="root" class="style-__STYLE__" data-composition-id="main" data-start="0" data-duration="__TOTAL__" data-width="1080" data-height="1920">
+    <div id="root" class="style-__STYLE__" data-composition-id="main" data-start="0" data-duration="__TOTAL__" data-width="__W__" data-height="__H__">
       __BODY__
       <audio id="voice" src="assets/narration.mp3" data-start="0" data-duration="__TOTAL__" data-track-index="4"></audio>
     </div>
@@ -342,4 +371,53 @@ TEMPLATE = """<!doctype html>
     </script>
   </body>
 </html>
+"""
+
+
+# Shorts 9:16: chữ trong vùng an toàn chung TikTok/Reels/Shorts (y <= 1248, x 120-780 vì cột nút bên phải)
+PORTRAIT_CSS = """
+      .bgart svg { width:900px; height:506px; margin-top:-120px; }
+      #topshade { position:absolute; left:0; top:0; width:1080px; height:720px; z-index:40; pointer-events:none;
+                  background:linear-gradient(to bottom, rgba(5,8,20,.72) 0%, rgba(5,8,20,.45) 45%, rgba(5,8,20,0) 100%); }
+      #botshade { position:absolute; left:0; bottom:0; width:1080px; height:860px; z-index:40; pointer-events:none;
+                  background:linear-gradient(to top, rgba(5,8,20,.55) 0%, rgba(5,8,20,.5) 40%, rgba(5,8,20,0) 100%); }
+      #progress { position:absolute; left:0; top:0; width:1080px; height:10px; background:var(--accent); z-index:70;
+                  transform-origin:0 50%; }
+      .kick { top:372px; left:120px; right:200px; }
+      .kick .kt { font-size:80px; }
+      .kick .kbar { width:150px; height:12px; }
+      .cap { left:130px; width:630px; top:1018px; height:222px; }
+      .style-karaoke .capin { font-size:68px; }
+      .style-pill .capin { font-size:54px; }
+      .style-bold .capin { font-size:96px; -webkit-text-stroke:4px #000; }
+      .style-minimal .capin { font-size:58px; }
+      /* logo kênh: tâm (910,1762), đường kính 150px: phủ vùng dấu ✦ của Flow */
+      #brand { left:835px; top:1687px; width:150px; height:150px; }
+      #brand.mono { font-size:76px; }
+      #ailabel { left:120px; top:294px; font-size:28px; }
+"""
+
+# Video dài 16:9: phụ đề 1 dòng chữ lớn ở đáy (dễ đọc cho người lớn tuổi), thẻ chương bên trái, logo góc dưới-phải
+LANDSCAPE_CSS = """
+      .bgart svg { width:1200px; height:675px; margin-top:-80px; }
+      #topshade { position:absolute; left:0; top:0; width:1920px; height:340px; z-index:40; pointer-events:none;
+                  background:linear-gradient(to bottom, rgba(5,8,20,.55) 0%, rgba(5,8,20,0) 100%); }
+      #botshade { position:absolute; left:0; bottom:0; width:1920px; height:430px; z-index:40; pointer-events:none;
+                  background:linear-gradient(to top, rgba(5,8,20,.78) 0%, rgba(5,8,20,.42) 50%, rgba(5,8,20,0) 100%); }
+      .kick { top:64px; left:90px; right:520px; }
+      .kick .kt { font-size:62px; }
+      .kick .kbar { width:120px; height:9px; }
+      .cap { left:200px; width:1460px; top:806px; height:200px; }  /* chừa góc phải cho logo */
+      .style-karaoke .capin { font-size:62px; }
+      .style-pill .capin { font-size:54px; }
+      .style-bold .capin { font-size:84px; }
+      .style-minimal .capin { font-size:54px; }
+      .chap { position:absolute; left:0; top:330px; z-index:55; padding:26px 64px 30px 90px; min-width:760px; max-width:1300px;
+              background:linear-gradient(90deg, rgba(8,12,28,.92) 0%, rgba(8,12,28,.82) 75%, rgba(8,12,28,0) 100%);
+              border-left:12px solid var(--accent); }
+      .chap .cn { display:block; font-size:34px; font-weight:800; letter-spacing:.16em; color:var(--accent); }
+      .chap .ctitle { display:block; font-size:78px; font-weight:900; line-height:1.08; color:#fff; margin-top:6px; }
+      #brand { left:1704px; top:824px; width:164px; height:164px; }  /* tâm ~(1786,906): phủ dấu ✦ của ảnh Flow 16:9 (~1740,895) cả khi zoom/lia */
+      #brand.mono { font-size:80px; }
+      #ailabel { right:60px; top:36px; font-size:24px; }
 """

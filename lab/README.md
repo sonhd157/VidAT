@@ -1,8 +1,11 @@
-# Pipeline video ngắn tự động (không dùng API key)
+# VidAT: tự tìm ngách, tự sản xuất video YouTube (không dùng API key)
 
-Chủ đề → kịch bản (Claude Code subscription) → giọng đọc (VieNeu offline; Edge/Kokoro cho tiếng Anh) →
-ảnh/clip minh họa (Google Flow, tự động qua Chrome riêng) → dựng HyperFrames → MP4 9:16 (render bằng Docker)
-→ `meta.json` → (tùy chọn) đăng YouTube ở chế độ riêng tư để duyệt.
+Tìm ngách → chủ đề → kịch bản (Claude Code subscription) → **biên tập + kiểm chứng** (Claude) → giọng đọc (VieNeu
+offline) → ảnh/clip minh họa (Google Flow, tự động qua Chrome riêng) → dựng HyperFrames → MP4 **Shorts 9:16** hoặc
+**video dài 16:9** (render bằng Docker) → thumbnail, phụ đề `.srt`, `meta.json` có mốc chương và nguồn tham khảo →
+(tùy chọn) đăng YouTube ở chế độ riêng tư để duyệt.
+
+Chiến lược kênh, chính sách kiếm tiền và lộ trình phát triển: xem [STRATEGY.md](STRATEGY.md).
 
 ## Giao diện (khuyên dùng)
 
@@ -13,7 +16,10 @@ Cửa sổ đen đi kèm là app: đóng nó để tắt. Cần Docker Desktop �
 - **Tùy chọn**: ngôn ngữ, số cảnh, ảnh Flow (0 credit), clip Flow cảnh mở đầu (~24 credit), giới hạn credit.
 - **Tùy chọn** còn có **phong cách phụ đề** và **kiểu chuyển cảnh** (xem mục "Phụ đề và hiệu ứng").
 - **Thư viện**: chọn video đã làm, bấm Mở; chạy lại từ một bước (ví dụ đổi logo → chạy lại từ "Dựng").
-- **Phân tích**: dán link kênh YouTube/TikTok hoặc website → báo cáo + ý tưởng; bấm "Dùng làm chủ đề video".
+- **Phân tích**: **Tìm ngách** (nhập vài chủ đề hạt giống) hoặc dán link kênh YouTube/TikTok/website → báo cáo +
+  ý tưởng; bấm "Dùng làm chủ đề video".
+- **Tùy chọn → Định dạng**: Shorts 9:16 hoặc **Video dài 16:9** (chọn số phút, kiểu hình: ảnh Flow 0 credit hoặc chủ yếu
+  clip Flow có ngân sách credit), bật/tắt bước biên tập + kiểm chứng.
 - **Chủ đề chính**: danh mục kênh. Ô **Chủ đề chính** trên cùng quyết định video mới, phân tích và Thư viện thuộc chủ đề nào.
 - **Cài đặt**: tên kênh + logo, đăng nhập/kiểm tra Flow, kiểm tra môi trường.
 
@@ -39,7 +45,17 @@ $env:PYTHONIOENCODING = "utf-8"
 .\venv\Scripts\python.exe pipeline.py "Chủ đề video" --lang vi --scenes 5 --flow   # + 1 clip video cảnh mở đầu (~24 credit)
 ```
 
-Kết quả ở `jobs\<slug>\`: `<slug>.mp4`, `meta.json`, `script.json`, `img\`, `flow\`, `check.log`.
+Video dài 16:9 (khuyên dùng cho kênh kiếm tiền):
+
+```powershell
+# ảnh Flow + hiệu ứng, 0 credit
+.\venv\Scripts\python.exe pipeline.py "Chủ đề" --format long --minutes 9 --category <chủ-đề-id>
+# chủ yếu clip Veo 3.1 Lite (10 credit/clip 8s), tối đa 320 credit cho cả video
+.\venv\Scripts\python.exe pipeline.py "Chủ đề" --format long --minutes 5 --visual video --flow-budget 320 --category <id>
+```
+
+Kết quả ở `jobs\<slug>\`: `<slug>.mp4`, `meta.json` (tiêu đề, mô tả có mốc chương + nguồn + miễn trừ, gợi ý affiliate),
+`review.md` (**danh sách người duyệt phải tự kiểm**), `thumbnail.jpg`, `subtitles.srt`, `script.json`, `img\`, `flow\`.
 
 | Tùy chọn | Ý nghĩa |
 |---|---|
@@ -50,6 +66,14 @@ Kết quả ở `jobs\<slug>\`: `<slug>.mp4`, `meta.json`, `script.json`, `img\`
 | `--headless` | chạy Chrome của Flow ẩn (nên thử có cửa sổ trước) |
 | `--style S` | phụ đề: `karaoke` (mặc định), `pill`, `bold`, `minimal` |
 | `--transition T` | chuyển cảnh: `mix` (luân phiên, mặc định), `fade`, `push`, `slide`, `zoom`, `flash`, `leak` |
+| `--format long` | video dài 16:9: mở đầu, chương (thẻ "PHẦN n"), tóm tắt, kết; phụ đề 1 dòng chữ lớn; thumbnail |
+| `--minutes N` | độ dài mục tiêu video dài (phút, mặc định 8) |
+| `--visual image\|video` | video dài: ảnh Flow + hiệu ứng (0 credit) hoặc chủ yếu clip Flow |
+| `--flow-budget N` | tổng credit Flow tối đa cho cả video (mặc định 300); hết ngân sách thì cảnh còn lại dùng ảnh |
+| `--video-model M` | model clip Flow: `Veo 3.1 - Lite` (10 credit/8s, mặc định) hoặc `Omni 1.2 Flash` (24 credit) |
+| `--rate -15%` | tốc độ đọc (video dài mặc định `-10%` cho người lớn tuổi) |
+| `--no-review` | bỏ bước biên tập + kiểm chứng |
+| `--no-music`, `--music-volume 0.14` | nhạc nền: đặt file mp3 không lời vào `music\<id chủ đề>\` hoặc `music\` (nên lấy từ YouTube Audio Library); tự giảm âm khi có lời |
 
 Cảnh nào Flow lỗi thì tự dùng hình vẽ code, video vẫn ra. Gặp CAPTCHA hoặc hết phiên đăng nhập thì tool dừng
 và báo; chạy `flow_client.py login` rồi tiếp tục bằng `--from-stage media`.
@@ -67,6 +91,31 @@ caption-kinetic-slam, organic-light-leak-overlay, transitions-*), viết lại g
   `bold` (1–2 từ cỡ lớn đập vào luân phiên trái/phải), `minimal` (chữ thanh, gạch chân từ đang đọc).
 - **Chuyển động**: mỗi cảnh một kiểu máy quay (zoom vào/ra, lia trái/phải/lên), chuyển cảnh chồng hình 0,45 s
   (mờ dần, đẩy, trượt, phóng mờ, chớp sáng, vệt sáng), tiêu đề trồi lên kèm gạch chân vẽ ra, thanh tiến độ trên cùng.
+
+## Tìm ngách tiềm năng
+
+```powershell
+.\venv\Scripts\python.exe niche.py "sức khỏe người cao tuổi, bài tập cho người già" --category <id> --keywords 18 --ideas 24
+```
+
+Tool mở rộng từ khóa bằng **gợi ý tìm kiếm YouTube**, lấy 20 kết quả tìm kiếm mỗi từ khóa (lượt xem, độ dài) và số người
+đăng ký của các kênh (đọc trang công khai). Từ đó chấm **điểm cơ hội**: cầu cao, có **kênh nhỏ vẫn thắng** (video nhiều
+lượt xem hơn hẳn số sub), ít kênh lớn chiếm chỗ. Claude tổng hợp thành: các ngách xếp hạng, ngách đề xuất + định vị +
+trụ cột nội dung + định dạng/độ dài, kế hoạch kiếm tiền theo mốc, nhóm sản phẩm affiliate, rủi ro chính sách, và danh
+sách ý tưởng có chấm điểm. Báo cáo ở `analysis\niche-...\report.md`. Không cần API key, không đăng nhập.
+
+## Sản xuất hàng loạt và cắt Shorts
+
+```powershell
+# chạy lần lượt nhiều ý tưởng (ví dụ qua đêm); tham số sau -- chuyển nguyên cho pipeline.py
+.\venv\Scripts\python.exe batch.py --from-report analysis\niche-... --pick 1,2,5 --category <id> -- --format long --minutes 8
+.\venv\Scripts\python.exe batch.py chu-de.txt --category <id> -- --format long   # mỗi dòng một chủ đề
+
+# từ một video dài, Claude chọn 3 ý đứng riêng được -> 3 Shorts 9:16 mời xem video gốc (ảnh 0 credit)
+.\venv\Scripts\python.exe shorts_from_long.py <slug video dài> --count 3          # --dry-run: chỉ xem các ý
+```
+
+Video lỗi được ghi lại và hàng đợi chạy tiếp. Sáng ra chỉ cần đọc `review.md`, xem video và đăng.
 
 ## Phân tích kênh / website
 
@@ -155,8 +204,11 @@ Góc dưới-phải nằm cạnh nút bấm của TikTok/Shorts nên có thể b
 
 ## Chạy lại từng bước
 
+Các bước: `script → review → tts → media → compose → check → render → thumb → meta → publish`.
+
 | Muốn | Lệnh |
 |---|---|
+| Biên tập lại kịch bản | xóa `review.json`, chạy `--only-stage review` rồi `--from-stage tts` |
 | Sửa `script.json` bằng tay rồi làm lại giọng + video | `pipeline.py --slug <slug> --from-stage tts` |
 | Tạo lại ảnh một cảnh | xóa `jobs\<slug>\img\scene-N.jpg`, chạy `--from-stage media` |
 | Tự bỏ ảnh/clip vào thay | lưu `img\scene-N.jpg` hoặc `flow\scene-N.mp4`, chạy `--from-stage compose` |

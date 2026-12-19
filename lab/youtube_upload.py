@@ -188,7 +188,16 @@ def upload(slug: str, privacy: str = "private", publish_at: str | None = None, c
             raise SystemExit(f"YouTube từ chối: {msg}")
     vid = resp["id"]
     got = resp.get("status", {}).get("privacyStatus", privacy)
-    info = {"channel": ch_title, "channel_id": cat["youtube"]["channel_id"], "category": tid, "id": vid, "url": f"https://youtube.com/shorts/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit",
+    long = meta.get("format") == "long"
+    url = f"https://youtu.be/{vid}" if long else f"https://youtube.com/shorts/{vid}"
+    thumb = job / meta["thumbnail"] if meta.get("thumbnail") else None
+    if thumb and thumb.exists():  # thumbnails.set dùng được với quyền youtube.upload; kênh cần xác minh số điện thoại
+        try:
+            yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg")).execute()
+            log("Đã đặt thumbnail")
+        except HttpError as e:
+            log(f"Chưa đặt được thumbnail (kênh cần xác minh số điện thoại?): {str(e)[:160]}")
+    info = {"channel": ch_title, "channel_id": cat["youtube"]["channel_id"], "category": tid, "id": vid, "url": url, "studio": f"https://studio.youtube.com/video/{vid}/edit",
             "privacy": got, "publish_at": body["status"].get("publishAt"), "uploaded": datetime.now().isoformat(timespec="seconds")}
     meta["youtube"] = info
     meta["status"] = f"ĐÃ TẢI LÊN YOUTUBE ({got})" + (f", hẹn giờ {info['publish_at']}" if info["publish_at"] else "")

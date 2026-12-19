@@ -162,12 +162,12 @@ def compact(data: dict) -> str:
     return s[:24000]
 
 
-def ask_claude(prompt: str) -> dict:
+def ask_claude(prompt: str, timeout: int = 400) -> dict:
     last = ""
     for attempt in range(1, 3):
         r = subprocess.run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""],
                            input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=400, cwd=str(OUT))
+                           timeout=timeout, cwd=str(OUT))
         last = r.stdout
         a, b = last.find("{"), last.rfind("}")
         if a >= 0 and b > a:

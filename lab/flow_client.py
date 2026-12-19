@@ -46,9 +46,13 @@ def login() -> None:
 
 
 class FlowSession:
-    def __init__(self, headless: bool = False, max_credits_per_item: int = 30):
+    def __init__(self, headless: bool = False, max_credits_per_item: int = 30, aspect: str = "9:16",
+                 video_model: str = "Veo 3.1 - Lite", budget: int | None = None):
         self.headless = headless
         self.max_credits = max_credits_per_item
+        self.aspect = aspect  # "9:16" (Shorts) hoặc "16:9" (video dài)
+        self.video_model = video_model  # Veo 3.1 - Lite: 10 credit/clip 8s; Omni 1.2 Flash: 24 credit
+        self.budget = budget  # tổng credit tối đa cho cả phiên (None = không giới hạn tổng)
         self.spent = 0
 
     # ------------------------------------------------------------ lifecycle
@@ -124,13 +128,36 @@ class FlowSession:
         self.page.wait_for_timeout(1500)
         self._guard()
 
-    def _settings(self, mode: str, aspect: str = "9:16") -> int:
-        """Chọn chế độ (Image/Video), 9:16, x1; trả về số credit Flow báo cho lần tạo."""
+    def _settings(self, mode: str, aspect: str | None = None) -> int:
+        """Như _settings_once, thử lại một lần (lần mở bảng thiết lập đầu tiên của dự án mới đôi khi chưa sẵn sàng)."""
+        try:
+            return self._settings_once(mode, aspect)
+        except FlowBudgetError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log(f"  thiết lập lỗi ({str(e).splitlines()[0][:80]}), thử lại")
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(1500)
+            return self._settings_once(mode, aspect)
+
+    def _settings_once(self, mode: str, aspect: str | None = None) -> int:
+        """Chọn chế độ (Image/Video), khung hình, model video, x1; trả về số credit Flow báo cho lần tạo."""
+        aspect = aspect or self.aspect
         p = self.page
         p.get_by_role("button", name=re.compile("Settings trigger", re.I)).click()
         p.wait_for_timeout(600)
         p.get_by_role("radio", name=re.compile(rf"\b{mode}\b", re.I)).first.click()
         p.wait_for_timeout(500)
+        if mode == "Video" and self.video_model:
+            fam = p.get_by_role("button", name=re.compile("Select model family", re.I))
+            if fam.count() and self.video_model not in fam.first.inner_text():
+                fam.first.click()
+                p.wait_for_timeout(600)
+                p.get_by_text(self.video_model, exact=True).last.click()
+                p.wait_for_timeout(600)
+            r720 = p.get_by_role("radio", name=re.compile("720p"))
+            if r720.count():
+                r720.first.click()
         ratio = p.get_by_role("radio", name=aspect)
         if ratio.count():
             ratio.first.click()
@@ -146,6 +173,9 @@ class FlowSession:
         p.wait_for_timeout(400)
         credits_txt = p.get_by_role("link", name=re.compile(r"\d+\s+credits?", re.I)).first.inner_text()
         credits = int(re.search(r"\d+", credits_txt).group())
+        if self.budget is not None and self.spent + credits > self.budget:
+            p.keyboard.press("Escape")
+            raise FlowBudgetError(f"Hết ngân sách: đã dùng {self.spent}, lần này {credits} > tổng {self.budget}")
         p.keyboard.press("Escape")
         p.wait_for_timeout(300)
         return credits
@@ -188,7 +218,7 @@ class FlowSession:
         self._submit(prompt)
         self.spent += credits
         src = self._wait_new(TILE_IMG, before, timeout_s=240)
-        # =s1920-rj: JPEG 1080x1920 (~0,4 MB), đủ cho video dọc
+        # =s1920-rj: JPEG cạnh dài 1920 (1080x1920 dọc / 1920x1080 ngang)
         r = self.ctx.request.get(src.split("=")[0] + "=s1920-rj")
         if not r.ok or len(r.body()) < 10_000:
             raise FlowError(f"Tải ảnh lỗi: HTTP {r.status}")
@@ -204,8 +234,8 @@ class FlowSession:
         before = self._tile_srcs(TILE_VID)
         log(f"Tạo video ({credits} credit) -> {out.name}")
         self._submit(prompt)
+        src = self._wait_new(TILE_VID, before, timeout_s=600)  # Flow báo "Failed" thì không trừ credit
         self.spent += credits
-        src = self._wait_new(TILE_VID, before, timeout_s=600)
         # clip đã tạo (đã tốn credit): thử tải tối đa 3 lần, KHÔNG tạo lại
         last = None
         for attempt in range(3):
@@ -238,6 +268,24 @@ class FlowSession:
         log(f"  đã lưu {out} ({out.stat().st_size // 1024} KB)")
         self.back_to_project()
         return out
+
+    def credits_left(self) -> int | None:
+        """Số credit Flow còn lại (đọc ở menu tài khoản)."""
+        try:
+            self.page.get_by_role("button", name=re.compile("Account details", re.I)).first.click()
+            self.page.wait_for_timeout(1500)
+            m = re.search(r"([\d,.]+)\s+Google Flow credits", self.page.evaluate("() => document.body.innerText"))
+            self.page.keyboard.press("Escape")
+            return int(re.sub(r"\D", "", m.group(1))) if m else None
+        except Exception:  # noqa: BLE001
+            return None
+        finally:
+            # menu tài khoản đôi khi không đóng hẳn và che nút thiết lập -> tải lại dự án cho sạch
+            if getattr(self, "project_url", None):
+                try:
+                    self.back_to_project()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def check(self) -> None:
         self.page.goto(FLOW_URL, wait_until="domcontentloaded")

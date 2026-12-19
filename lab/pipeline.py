@@ -30,7 +30,8 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
-STAGES = ["script", "tts", "media", "compose", "check", "render", "meta", "publish"]
+STAGES = ["script", "review", "tts", "media", "compose", "check", "render", "thumb", "meta", "publish"]
+MUSIC = ROOT / "music"  # nhạc nền tùy chọn (mp3/m4a): music/<id chủ đề>/ hoặc music/
 GAP = 0.25  # giây nghỉ giữa các cảnh
 VOICES = {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AriaNeural"}
 KOKORO_VOICE = "af_heart"  # chỉ tiếng Anh, chạy offline (dự phòng khi Edge TTS lỗi)
@@ -49,12 +50,13 @@ def slugify(text: str) -> str:
     return (s[:40] or "video") + "-" + time.strftime("%m%d")
 
 
-def run(cmd: list[str], cwd: Path | None = None, timeout: int = 900) -> subprocess.CompletedProcess:
+def run(cmd: list[str], cwd: Path | None = None, timeout: int = 900,
+        input: str | None = None) -> subprocess.CompletedProcess:
     exe = shutil.which(cmd[0])
     if exe:
         cmd = [exe] + cmd[1:]
     return subprocess.run(cmd, cwd=cwd, env=ENV, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout)
+                          errors="replace", timeout=timeout, input=input)
 
 
 def ffprobe_duration(path: Path) -> float:
@@ -85,6 +87,48 @@ Quy tắc:
   "scenes": [{{"text": "...", "big": "...", "highlight": ["..."], "svg": "...", "flow_prompt": "..."}}]}}"""
 
 
+PROMPT_LONG = """Bạn là biên kịch kiêm biên tập viên YouTube {lang_name}, làm video DÀI 16:9 có giá trị thật cho người xem.
+Chủ đề: "{topic}". Độ dài mục tiêu khoảng {minutes} phút đọc: tổng khoảng {words} tiếng (từ) trong mọi "text",
+chia khoảng {n} cảnh, mỗi cảnh {scene_words} tiếng. Chỉ trả về MỘT đối tượng JSON, không giải thích, không markdown.
+
+Cấu trúc:
+1. Mở đầu (≤ 25 giây): nêu đúng vấn đề/thắc mắc thật của người xem và hứa hẹn giá trị cụ thể. Không giật tít, không hù dọa.
+2. 3-6 phần nội dung. Mỗi phần trả lời một câu hỏi rõ ràng, có ví dụ đời thường, cách làm được ngay.
+3. Tóm tắt 3-5 ý chính dễ nhớ.
+4. Kết ấm áp; mời người xem chia sẻ kinh nghiệm gia đình ở bình luận (không van xin like/đăng ký).
+
+Quy tắc:
+- Chỉ nêu điều phù hợp khuyến cáo chính thống (WHO, Bộ Y tế, hội chuyên khoa). Không bịa số liệu, tên người, nghiên cứu,
+  trích dẫn. Không chắc thì nói định tính. Không chẩn đoán, không kê thuốc/liều, không quảng cáo sản phẩm. Nhắc hỏi bác sĩ
+  khi phù hợp, tự nhiên, không lặp lại máy móc. Không xưng là bác sĩ/chuyên gia.
+- Câu ngắn, rõ, dễ nghe với người lớn tuổi; xưng hô tôn trọng, ấm áp. Mỗi video phải có góc nhìn và ví dụ riêng,
+  không văn mẫu.
+- Cảnh đầu tiên của mỗi phần có "chapter" (tên phần ≤ 6 từ); cảnh 1 có "chapter": "Mở đầu"; cảnh đầu phần tóm tắt có
+  "chapter": "Tóm tắt". Các cảnh khác không có "chapter".
+- "big": cụm chữ ngắn hiện trên màn hình (≤ 6 từ) khi cảnh có ý chính đáng nhớ, còn lại "".
+- "highlight": từ/cụm nhấn mạnh, PHẢI có nguyên văn trong "text".
+{visual_rule}
+- Ngoài cùng: "title" (≤ 70 ký tự, rõ lợi ích, không giật tít), "description" (3-5 câu), "hashtags" (3-5),
+  "thumbnail_text" (≤ 5 từ), "thumbnail_prompt" (tiếng Anh, ảnh 16:9 ấm áp, nhân vật chính ở NỬA PHẢI, nửa trái trống
+  để đặt chữ, không chữ trong ảnh), "style" (tiếng Anh: phong cách hình thống nhất + mô tả NGẮN các nhân vật hư cấu lặp lại:
+  tuổi, tóc, trang phục), "products" (0-3 nhóm đồ dùng hữu ích liên quan trực tiếp, có thể gắn affiliate; không thuốc,
+  không thực phẩm chức năng), "sources" (tên tổ chức/tài liệu chính thống có thật để người duyệt đối chiếu).
+
+Định dạng:
+{{"title": "...", "description": "...", "hashtags": ["#..."], "thumbnail_text": "...", "thumbnail_prompt": "...",
+  "style": "...", "products": ["..."], "sources": ["..."],
+  "scenes": [{{"chapter": "...", "text": "...", "big": "...", "highlight": ["..."], {scene_fields}}}]}}"""
+
+VISUAL_IMAGE_LONG = """- Mỗi cảnh có "image_prompt" (tiếng Anh, 16:9): bối cảnh + hành động của nhân vật trong "style", thể hiện đúng ý cảnh,
+  ánh sáng tự nhiên ấm, KHÔNG chữ trong hình, không người thật, không vẽ dụng cụ y tế đáng sợ. Đa dạng góc máy
+  (toàn cảnh, trung cảnh, cận đồ vật/bàn tay) để video không đơn điệu."""
+
+VISUAL_VIDEO_LONG = """- Mỗi cảnh có "flow_prompt" (tiếng Anh): MỘT cú máy 8 giây, 16:9, điện ảnh, chậm rãi: bối cảnh, nhân vật trong "style",
+  hành động đơn giản, chuyển động máy quay, ánh sáng. KHÔNG chữ, KHÔNG lời thoại/khẩu hình, không người thật. Vì clip chỉ 8 giây,
+  "text" mỗi cảnh tối đa {scene_words} tiếng. Tối đa {n_img} cảnh (tóm tắt, liệt kê) có thể dùng "image_prompt" thay cho
+  "flow_prompt" (không có cả hai)."""
+
+
 IMAGE_RULE = """- BẮT BUỘC: thêm trường "style" ở cấp ngoài (tiếng Anh): phong cách hình minh họa thống nhất + mô tả NGẮN các nhân vật
   hư cấu lặp lại (tuổi, tóc, trang phục) để ảnh các cảnh nhất quán. Mỗi cảnh (trừ cảnh có flow_prompt) có
   "image_prompt" (tiếng Anh, 9:16): bối cảnh + hành động của nhân vật, KHÔNG chữ trong hình, không người thật,
@@ -110,13 +154,26 @@ def validate_script(d: dict) -> dict:
     for i, s in enumerate(scenes):
         if not str(s.get("text", "")).strip():
             raise ValueError(f"cảnh {i + 1} thiếu text")
-        s["text"] = str(s["text"]).strip()
+        s["text"] = re.sub(r"\s+", " ", str(s["text"])).strip()
         s["big"] = str(s.get("big") or "").strip()
+        if s.get("chapter") is not None:
+            s["chapter"] = str(s["chapter"]).strip()
         s["highlight"] = [h for h in s.get("highlight", []) if h and h in s["text"]]
     d.setdefault("title", "Video")
     d.setdefault("description", "")
     d.setdefault("hashtags", [])
     return d
+
+
+WPM = 215  # số tiếng/phút sau khi giảm tốc giọng đọc cho video dài (ước tính trên VieNeu)
+
+
+def long_plan(args) -> tuple[int, int, int]:
+    """(tổng số tiếng, số cảnh, số tiếng/cảnh) cho video dài."""
+    words = int(args.minutes * WPM)
+    per_scene_s = 8.6 if args.visual == "video" else 11.5
+    n = max(6, round(args.minutes * 60 / per_scene_s))
+    return words, n, max(14, round(words / n))
 
 
 def stage_script(job: Path, args) -> None:
@@ -125,8 +182,19 @@ def stage_script(job: Path, args) -> None:
         data = json.loads(Path(args.script).read_text(encoding="utf-8"))
     else:
         lang_name = {"vi": "tiếng Việt", "en": "tiếng Anh"}[args.lang]
-        flow_rule = (FLOW_RULE if args.flow else "") + ("\n" + IMAGE_RULE if args.images else "")
-        prompt = PROMPT.format(lang_name=lang_name, topic=args.topic, n=args.scenes, flow_rule=flow_rule)
+        if args.format == "long":
+            words, n, sw = long_plan(args)
+            if args.visual == "video":
+                rule = VISUAL_VIDEO_LONG.format(scene_words=sw + 3, n_img=max(2, n // 8))
+                fields = '"flow_prompt": "..."'
+            else:
+                rule = VISUAL_IMAGE_LONG
+                fields = '"image_prompt": "..."'
+            prompt = PROMPT_LONG.format(lang_name=lang_name, topic=args.topic, minutes=args.minutes, words=words, n=n,
+                                        scene_words=f"{max(10, sw - 8)}-{sw + 6}", visual_rule=rule, scene_fields=fields)
+        else:
+            flow_rule = (FLOW_RULE if args.flow else "") + ("\n" + IMAGE_RULE if args.images else "")
+            prompt = PROMPT.format(lang_name=lang_name, topic=args.topic, n=args.scenes, flow_rule=flow_rule)
         cat = T.get(args.category)
         if cat:
             prompt += (f"\n\nVideo thuộc kênh chủ đề \"{cat['name']}\"."
@@ -135,7 +203,8 @@ def stage_script(job: Path, args) -> None:
         log("Gọi Claude Code (subscription) viết kịch bản...")
         last = ""
         for attempt in range(1, 3):
-            r = run(["claude", "-p", prompt, "--no-session-persistence", "--max-turns", "1"], cwd=job, timeout=300)
+            r = run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""], cwd=job,
+                    timeout=1200, input=prompt)
             last = r.stdout
             try:
                 data = extract_json(r.stdout)
@@ -147,8 +216,102 @@ def stage_script(job: Path, args) -> None:
             raise SystemExit("Claude không trả JSON hợp lệ (xem script.raw.txt). Có thể dùng --script tự viết.")
     data = validate_script(data)
     data["lang"] = args.lang
+    data["format"] = args.format
+    data["visual"] = args.visual if args.format == "long" else ("image" if args.images else "svg")
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"Script: {len(data['scenes'])} cảnh -> {out.name}")
+
+
+# ---------------------------------------------------------------- stage 1b: biên tập + kiểm chứng
+REVIEW_PROMPT = """Bạn là biên tập viên kiêm người kiểm chứng (fact-checker) khó tính cho kênh YouTube "{channel}".
+{mine}
+Đọc kịch bản video (JSON, cảnh đánh số từ 1) và làm 4 việc:
+1) Tìm khẳng định sai/lệch so với khuyến cáo chính thống, số liệu không chắc, lời khuyên có thể gây hại, câu gây hoang mang.
+   Sửa cho đúng, an toàn (ưu tiên nói định tính).
+2) Giá trị: chỗ chung chung, sáo rỗng, lặp ý -> làm cụ thể, thực hành được.
+3) Văn phong: câu ngắn, rõ, ấm áp, tôn trọng; dễ nghe khi đọc to.
+4) Rủi ro chính sách YouTube (thông tin y tế sai lệch, giật tít, nội dung rập khuôn) và đạo đức.
+Giữ nguyên số cảnh, thứ tự, và độ dài mỗi cảnh xấp xỉ như cũ. Chỉ trả về MỘT đối tượng JSON:
+{{"verdict": "đạt|cần sửa", "score": 1-10, "summary": "2-3 câu",
+ "issues": [{{"scene": n, "type": "sai|không chắc|rủi ro|văn phong|giá trị", "problem": "...", "fix": "..."}}],
+ "revised": [{{"scene": n, "text": "văn bản MỚI ĐẦY ĐỦ của cảnh", "big": "(tùy chọn)", "highlight": ["phải có trong text"], "image_prompt": "(tùy chọn: prompt ảnh MỚI nếu hình cũ không còn khớp/không an toàn, tiếng Anh)", "flow_prompt": "(tùy chọn: prompt clip MỚI, tiếng Anh)"}}],
+ "title": "(tùy chọn) tiêu đề tốt hơn, không giật tít",
+ "checklist": ["điều người duyệt PHẢI tự kiểm trước khi đăng"],
+ "sources": ["nguồn chính thống có thật nên đối chiếu"],
+ "disclaimer": "1 câu miễn trừ ngắn cho mô tả video"}}
+Chỉ đưa vào "revised" những cảnh thật sự cần sửa.
+
+<script>
+{script}
+</script>"""
+
+
+def stage_review(job: Path, args) -> None:
+    """Claude đóng vai biên tập/kiểm chứng: sửa cảnh sai/kém, ghi review.md (danh sách việc người duyệt phải kiểm)."""
+    if args.no_review:
+        log("Bỏ qua bước biên tập (--no-review)")
+        return
+    sp = job / "script.json"
+    script = json.loads(sp.read_text(encoding="utf-8"))
+    if (job / "review.json").exists() and script.get("reviewed"):
+        log("  đã biên tập trước đó (xóa review.json để làm lại)")
+        return
+    cat = T.get(args.category)
+    mine = f"Định hướng kênh: {cat['desc']}" if cat and cat.get("desc") else ""
+    slim = {"title": script.get("title"), "scenes": [{"scene": k, "chapter": sc.get("chapter", ""), "text": sc["text"],
+                                                       "big": sc.get("big", "")} for k, sc in enumerate(script["scenes"], 1)]}
+    prompt = REVIEW_PROMPT.format(channel=cat["name"] if cat else "của tôi", mine=mine,
+                                  script=json.dumps(slim, ensure_ascii=False, indent=1))
+    log("Claude Code biên tập + kiểm chứng kịch bản...")
+    rv = None
+    for attempt in range(1, 3):
+        r = run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""], cwd=job,
+                timeout=1200, input=prompt)
+        try:
+            rv = extract_json(r.stdout)
+            break
+        except Exception as e:  # noqa: BLE001
+            log(f"  lần {attempt}: không đọc được JSON ({e})")
+    if rv is None:
+        log("  biên tập lỗi, giữ nguyên kịch bản (hãy tự duyệt kỹ)")
+        return
+    (job / "script.orig.json").write_text(sp.read_text(encoding="utf-8"), encoding="utf-8")
+    changed = 0
+    for rv_sc in rv.get("revised", []) or []:
+        try:
+            k = int(rv_sc.get("scene", 0)) - 1
+        except (TypeError, ValueError):
+            continue
+        if 0 <= k < len(script["scenes"]) and str(rv_sc.get("text", "")).strip():
+            sc = script["scenes"][k]
+            sc["text"] = re.sub(r"\s+", " ", str(rv_sc["text"])).strip()
+            if rv_sc.get("big") is not None and not str(rv_sc["big"]).startswith("("):
+                sc["big"] = str(rv_sc["big"]).strip()
+            if isinstance(rv_sc.get("highlight"), list):
+                sc["highlight"] = rv_sc["highlight"]
+            for key in ("image_prompt", "flow_prompt"):  # hình phải khớp lời đã sửa
+                v = str(rv_sc.get(key) or "").strip()
+                if v and not v.startswith("(") and sc.get(key):
+                    sc[key] = v
+            changed += 1
+    if rv.get("title") and not str(rv["title"]).startswith("("):
+        script["title"] = rv["title"]
+    script["reviewed"] = True
+    script["review"] = {"verdict": rv.get("verdict"), "score": rv.get("score"), "disclaimer": rv.get("disclaimer", ""),
+                        "sources": rv.get("sources", [])}
+    script = validate_script(script)
+    sp.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    (job / "review.json").write_text(json.dumps(rv, ensure_ascii=False, indent=2), encoding="utf-8")
+    L = [f"# Biên tập & kiểm chứng: {script.get('title')}", "",
+         f"Đánh giá: **{rv.get('verdict')}** ({rv.get('score')}/10). Đã tự sửa {changed} cảnh.", "", rv.get("summary", ""),
+         "", "## Người duyệt PHẢI tự kiểm trước khi đăng", ""] + [f"- [ ] {x}" for x in rv.get("checklist", [])]
+    L += ["- [ ] Xem hết video có tiếng, kiểm hình khớp lời, không có chi tiết sai/kỳ lạ trong ảnh/clip AI",
+          "- [ ] Bật nhãn nội dung tổng hợp (Altered or synthetic content) khi đăng", "",
+          "## Vấn đề đã phát hiện", ""]
+    L += [f"- Cảnh {x.get('scene')} [{x.get('type')}]: {x.get('problem')} -> {x.get('fix')}" for x in rv.get("issues", [])]
+    L += ["", "## Nguồn nên đối chiếu", ""] + [f"- {x}" for x in dict.fromkeys(rv.get("sources", []) + script.get("sources", []))]
+    (job / "review.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    log(f"Biên tập xong: {rv.get('verdict')} ({rv.get('score')}/10), sửa {changed} cảnh -> review.md")
 
 
 # ---------------------------------------------------------------- stage 2: tts
@@ -237,11 +400,12 @@ def vieneu_all(texts: list[str], voice: str, rate: str, audio: Path) -> None:
     """Đọc mọi cảnh bằng VieNeu-TTS (venv-vieneu, nạp mô hình 1 lần) -> sN.mp3."""
     if not VIENEU_PY.exists():
         raise SystemExit(f"Chưa cài VieNeu ({VIENEU_PY}). Xem README (mục Giọng đọc).")
-    batch = {"voice": voice, "items": [{"text": t, "out": str(audio / f"s{i}.wav")} for i, t in enumerate(texts)]}
+    batch = {"voice": voice, "items": [{"text": t, "out": str(audio / f"s{i}.wav")} for i, t in enumerate(texts)
+                                       if not (audio / f"s{i}.mp3").exists()]}
     bf = audio / "vieneu-batch.json"
     bf.write_text(json.dumps(batch, ensure_ascii=False), encoding="utf-8")
     r = subprocess.run([str(VIENEU_PY), "-I", "-X", "utf8", str(Path(__file__).resolve().parent / "vieneu_tts.py"), str(bf)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5400,
                        env={**os.environ, "HF_HUB_DISABLE_TELEMETRY": "1"})
     bf.unlink(missing_ok=True)
     if r.returncode:
@@ -250,6 +414,8 @@ def vieneu_all(texts: list[str], voice: str, rate: str, audio: Path) -> None:
     tempo = atempo_from_rate(rate)
     for i in range(len(texts)):
         wav, mp3 = audio / f"s{i}.wav", audio / f"s{i}.mp3"
+        if mp3.exists() and not wav.exists():
+            continue
         af = ["-af", f"atempo={tempo}"] if tempo != 1 else []
         rr = run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), *af, "-ar", "24000", "-b:a", "96k", str(mp3)])
         wav.unlink(missing_ok=True)
@@ -327,12 +493,16 @@ def stage_tts(job: Path, args) -> None:
                     f.unlink()
     eng_file.write_text(engine, encoding="utf-8")
 
+    long = script.get("format") == "long"
+    gap = 0.55 if long else GAP
     timings, t = [], 0.0
     for i in range(len(texts)):
         d = ffprobe_duration(audio / f"s{i}.mp3")
         timings.append({"start": round(t, 3), "dur": round(d, 3)})
-        t += d + GAP
-    total = round(t - GAP + 0.4, 3)
+        t += d + gap
+        if long and i + 1 < len(texts) and script["scenes"][i + 1].get("chapter"):
+            t += 0.9  # nghỉ lâu hơn khi sang phần mới (thẻ chương hiện ra)
+    total = round(t - gap + (2.5 if long else 0.4), 3)
     # ghép toàn bộ audio với độ trễ đúng nhịp từng cảnh
     cmd = ["ffmpeg", "-y", "-v", "error"]
     for i in range(len(timings)):
@@ -347,44 +517,99 @@ def stage_tts(job: Path, args) -> None:
         raise SystemExit(f"ffmpeg ghép audio lỗi: {r.stderr[:300]}")
     (job / "timing.json").write_text(json.dumps({"scenes": timings, "total": total, "voice": engine}, indent=2),
                                      encoding="utf-8")
+    mix_music(job, args, total)
     log(f"TTS xong ({engine}): tổng {total:.1f}s")
+
+
+def pick_music(job: Path, args) -> Path | None:
+    if args.no_music or not MUSIC.exists():
+        return None
+    dirs = [MUSIC / args.category] if args.category and (MUSIC / args.category).is_dir() else []
+    files = sorted(f for d in dirs + [MUSIC] for f in d.glob("*") if f.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg"))
+    if not files:
+        return None
+    return files[sum(map(ord, job.name)) % len(files)]  # cố định theo video, khác nhau giữa các video
+
+
+def mix_music(job: Path, args, total: float) -> None:
+    """Nhạc nền nhỏ, tự hạ khi có lời (sidechain), mờ dần ở cuối -> soundtrack.mp3. Không có nhạc thì bỏ qua."""
+    out = job / "soundtrack.mp3"
+    out.unlink(missing_ok=True)
+    m = pick_music(job, args)
+    if not m:
+        return
+    fade = max(0.0, total - 3)
+    r = run(["ffmpeg", "-y", "-v", "error", "-i", str(job / "narration.mp3"), "-stream_loop", "-1", "-i", str(m),
+             "-filter_complex",
+             f"[1:a]volume={args.music_volume},atrim=0:{total},afade=t=in:d=2,afade=t=out:st={fade}:d=3[m];"
+             f"[0:a]asplit=2[v][sc];[m][sc]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=400[md];"
+             f"[v][md]amix=inputs=2:normalize=0:duration=longest,atrim=0:{total}[o]",
+             "-map", "[o]", "-b:a", "160k", str(out)], timeout=900)
+    if r.returncode:
+        log(f"  trộn nhạc lỗi, dùng giọng đọc trơn: {r.stderr[:160]}")
+        out.unlink(missing_ok=True)
+    else:
+        log(f"  nhạc nền: {m.name}")
 
 
 # ---------------------------------------------------------------- stage 2b: media (Google Flow)
 def stage_media(job: Path, args) -> None:
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     style = script.get("style", "")
+    long = script.get("format") == "long"
+    video_mode = script.get("visual") == "video"
     todo = []
     for i, sc in enumerate(script["scenes"], 1):
         vid = job / "flow" / f"scene-{i}.mp4"
         has_img = any((job / "img" / f"scene-{i}{e}").exists() for e in (".jpg", ".png", ".webp"))
-        if args.flow and sc.get("flow_prompt") and not vid.exists():
-            todo.append(("video", i, sc["flow_prompt"], vid))
+        if sc.get("flow_prompt") and (args.flow or video_mode) and not vid.exists() and not has_img:
+            todo.append(("video", i, f"{style} {sc['flow_prompt']}".strip() if video_mode else sc["flow_prompt"], vid))
         elif sc.get("image_prompt") and not has_img and not vid.exists():
             todo.append(("image", i, f"{style} {sc['image_prompt']}".strip(), job / "img" / f"scene-{i}.jpg"))
+    if long and script.get("thumbnail_prompt") and not (job / "img" / "thumb.jpg").exists():
+        todo.insert(0, ("image", 0, f"{style} {script['thumbnail_prompt']}".strip(), job / "img" / "thumb.jpg"))
     if not todo:
         log("Không có ảnh/video nào cần tạo")
         return
     if args.no_flow:
         log(f"--no-flow: bỏ qua {len(todo)} mục Flow, cảnh đó dùng hình vẽ")
         return
-    from flow_client import FlowSession, FlowError, FlowNeedsUser, FlowBudgetError
+    from flow_client import FlowSession, FlowNeedsUser, FlowBudgetError
 
+    n_vid = sum(1 for t in todo if t[0] == "video")
+    log(f"Flow: {len(todo) - n_vid} ảnh (0 credit) + {n_vid} clip (model {args.video_model}, "
+        f"ngân sách tổng {args.flow_budget} credit)")
     failed = []
-    with FlowSession(headless=args.headless, max_credits_per_item=args.max_credits) as fs:
+    with FlowSession(headless=args.headless, max_credits_per_item=args.max_credits, aspect="16:9" if long else "9:16",
+                     video_model=args.video_model, budget=args.flow_budget) as fs:
         fs.new_project()
+        left = fs.credits_left()
+        if left is not None:
+            log(f"  credit Flow còn: {left}")
         for kind, i, prompt, out in todo:
             try:
-                (fs.make_video if kind == "video" else fs.make_image)(prompt, out)
+                if kind == "video":
+                    try:
+                        fs.make_video(prompt, out)
+                        continue
+                    except FlowBudgetError as e:
+                        log(f"  cảnh {i}: {e} -> dùng ảnh (0 credit) thay clip")
+                        fs.make_image(prompt, job / "img" / f"scene-{i}.jpg")
+                        continue
+                fs.make_image(prompt, out)
             except FlowNeedsUser:
                 raise
-            except (FlowError, FlowBudgetError, Exception) as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 log(f"  cảnh {i} ({kind}) lỗi: {str(e).splitlines()[0]}")
-                failed.append(i)
                 try:
-                    fs.back_to_project()  # để cảnh sau không hỏng theo
+                    fs.back_to_project()
+                    if kind == "video" and not out.exists():  # clip lỗi: thử ảnh để cảnh không trống
+                        fs.make_image(prompt, job / "img" / f"scene-{i}.jpg")
+                    else:
+                        failed.append(i)
                 except Exception as e2:  # noqa: BLE001
-                    log(f"  không quay lại được dự án: {str(e2).splitlines()[0]}")
+                    failed.append(i)
+                    log(f"  không khắc phục được: {str(e2).splitlines()[0]}")
         log(f"Flow: dùng khoảng {fs.spent} credit")
     if failed:
         log(f"Các cảnh {failed} không có media Flow, sẽ dùng hình vẽ thay thế")
@@ -443,6 +668,18 @@ def load_brand(args) -> dict:
     return b
 
 
+def fit_clip(src: Path, dst: Path, need: float) -> None:
+    """Clip Flow 8s -> đúng thời lượng cảnh: chậm lại tối đa 1,3 lần, thiếu nữa thì giữ khung cuối; bỏ tiếng."""
+    d = ffprobe_duration(src)
+    k = min(1.3, max(1.0, need / d))
+    pad = max(0.0, need - d * k)
+    vf = f"setpts={k:.4f}*PTS" + (f",tpad=stop_mode=clone:stop_duration={pad:.2f}" if pad > 0 else "") + ",fps=30,format=yuv420p"
+    r = run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", vf, "-t", f"{need:.3f}", "-an", "-c:v", "libx264",
+             "-preset", "veryfast", "-crf", "18", str(dst)], timeout=600)
+    if r.returncode or not dst.exists():
+        shutil.copy(src, dst)
+
+
 def stage_compose(job: Path, args) -> None:
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     timing = json.loads((job / "timing.json").read_text(encoding="utf-8"))
@@ -451,14 +688,20 @@ def stage_compose(job: Path, args) -> None:
         shutil.rmtree(proj, ignore_errors=True)
     shutil.copytree(SKELETON, proj, dirs_exist_ok=True)
     (proj / "assets" / "flow").mkdir(parents=True, exist_ok=True)
-    shutil.copy(job / "narration.mp3", proj / "assets" / "narration.mp3")
-    for f in (job / "flow").glob("*.mp4") if (job / "flow").exists() else []:
-        shutil.copy(f, proj / "assets" / "flow" / f.name)
+    track = job / "soundtrack.mp3" if (job / "soundtrack.mp3").exists() else job / "narration.mp3"
+    shutil.copy(track, proj / "assets" / "narration.mp3")
+    import compose as C
+
+    tms = timing["scenes"]
+    for f in (job / "flow").glob("scene-*.mp4") if (job / "flow").exists() else []:
+        i = int(re.search(r"\d+", f.stem).group()) - 1
+        if i >= len(tms):
+            continue
+        end = timing["total"] if i == len(tms) - 1 else min(timing["total"], tms[i + 1]["start"] + C.XFADE)
+        fit_clip(f, proj / "assets" / "flow" / f.name, end - tms[i]["start"] + 0.1)
     (proj / "assets" / "img").mkdir(parents=True, exist_ok=True)
     for f in (job / "img").glob("scene-*.*") if (job / "img").exists() else []:
         shutil.copy(f, proj / "assets" / "img" / f.name)
-
-    import compose as C
 
     flow_list = []
     brand = load_brand(args)
@@ -506,7 +749,7 @@ def hf(args_list: list[str], cwd: Path, timeout: int = 900) -> subprocess.Comple
 
 
 def stage_check(job: Path, args) -> None:
-    r = hf(["check"], job / "project", timeout=300)
+    r = hf(["check"], job / "project", timeout=1200)
     out = r.stdout + r.stderr
     (job / "check.log").write_text(out, encoding="utf-8")
     if "Check passed" not in out:
@@ -524,7 +767,12 @@ def stage_render(job: Path, args) -> None:
     (proj / "out").mkdir(exist_ok=True)
     mode = [] if args.no_docker else ["--docker"]
     log("Render" + (" bằng Docker..." if mode else " local..."))
-    r = hf(["render"] + mode + ["--output", "out/final.mp4"], proj, timeout=1500)
+    long = json.loads((job / "script.json").read_text(encoding="utf-8")).get("format") == "long"
+    extra = ["--fps", "30", "--crf", "20"] if long else []
+    if args.workers and args.workers != "auto":
+        # Docker Desktop thường chỉ có <= 8 GB RAM -> HyperFrames tự bật low-memory (1 luồng, rất chậm với video dài)
+        extra += ["--workers", str(args.workers), "--no-low-memory-mode"]
+    r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], proj, timeout=4 * 3600 if long else 1800)
     final = proj / "out" / "final.mp4"
     if not final.exists():
         (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
@@ -534,19 +782,107 @@ def stage_render(job: Path, args) -> None:
     log(f"MP4: {dest} ({dest.stat().st_size / 1024:.0f} KB, {ffprobe_duration(dest):.1f}s)")
 
 
+THUMB_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@800;900&display=swap" rel="stylesheet">
+<style>*{margin:0;padding:0;box-sizing:border-box} body{width:1280px;height:720px;overflow:hidden;font-family:'Be Vietnam Pro',Arial}
+.bg{position:absolute;inset:0;width:1280px;height:720px;object-fit:cover}
+.sh{position:absolute;inset:0;background:linear-gradient(90deg,rgba(6,10,24,.92) 0%,rgba(6,10,24,.75) 38%,rgba(6,10,24,0) 66%)}
+.t{position:absolute;left:56px;top:50%;transform:translateY(-50%);width:640px;color:#fff;font-weight:900;font-size:__FS__px;
+line-height:1.04;text-transform:uppercase;text-shadow:0 6px 24px rgba(0,0,0,.6)}
+.t b{color:#ffc53d} .bar{display:block;width:120px;height:12px;border-radius:6px;background:#ffc53d;margin-top:26px}
+.lg{position:absolute;left:1096px;top:533px;width:128px;height:128px;border-radius:50%;overflow:hidden;
+border:4px solid rgba(255,255,255,.9);background:#fff} .lg img{width:100%;height:100%;object-fit:cover}
+</style></head><body><img class="bg" src="__BG__"><div class="sh"></div><div class="t">__TXT__<span class="bar"></span></div>__LOGO__</body></html>"""
+
+
+def stage_thumb(job: Path, args) -> None:
+    """Thumbnail 1280x720 cho video dài: ảnh Flow + chữ lớn (Chrome chụp lại). Shorts dùng khung hình, bỏ qua."""
+    s = json.loads((job / "script.json").read_text(encoding="utf-8"))
+    if s.get("format") != "long":
+        log("Shorts: không cần thumbnail riêng")
+        return
+    imgs = [job / "img" / "thumb.jpg"] + (sorted((job / "img").glob("scene-*.jpg")) if (job / "img").exists() else [])
+    bg = next((p for p in imgs if p.exists()), None)
+    if not bg:
+        log("Chưa có ảnh nền cho thumbnail, bỏ qua")
+        return
+    words = (s.get("thumbnail_text") or s["title"]).strip().split()
+    half = max(1, len(words) // 2)
+    txt = (esc(" ".join(words[:half])) + "<br><b>" + esc(" ".join(words[half:])) + "</b>") if len(words) > 1 else esc(words[0])
+    n = len(" ".join(words))
+    fs = 92 if n <= 22 else 76 if n <= 34 else 62
+    brand = load_brand(args)
+    logo = f'<div class="lg"><img src="{Path(brand["logo"]).resolve().as_uri()}"></div>' if brand.get("logo") else ""
+    html = (THUMB_HTML.replace("__BG__", bg.resolve().as_uri()).replace("__TXT__", txt).replace("__FS__", str(fs))
+            .replace("__LOGO__", logo))
+    page_file = job / "thumb.html"
+    page_file.write_text(html, encoding="utf-8")
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(channel="chrome", headless=True)
+        pg = b.new_page(viewport={"width": 1280, "height": 720})
+        pg.goto(page_file.resolve().as_uri())
+        pg.wait_for_timeout(2000)
+        pg.screenshot(path=str(job / "thumbnail.jpg"), type="jpeg", quality=90)
+        b.close()
+    page_file.unlink(missing_ok=True)
+    log("Thumbnail -> thumbnail.jpg (1280x720)")
+
+
+def chapters(script: dict, timing: dict) -> list[str]:
+    """Mốc chương cho mô tả YouTube: bắt đầu 00:00, >= 3 chương, mỗi chương >= 10s."""
+    marks = []
+    for sc, tm in zip(script["scenes"], timing["scenes"]):
+        if sc.get("chapter"):
+            t = 0 if not marks else int(tm["start"])
+            if marks and t - marks[-1][0] < 10:
+                continue
+            marks.append((t, sc["chapter"]))
+    if len(marks) < 3:
+        return []
+    return [f"{t // 60:02d}:{t % 60:02d} {name}" for t, name in marks]
+
+
 def stage_meta(job: Path, args) -> None:
     s = json.loads((job / "script.json").read_text(encoding="utf-8"))
     used_flow = any((job / d).exists() and any((job / d).iterdir()) for d in ("img", "flow"))
     parts = "kịch bản, giọng đọc tổng hợp" + (", hình ảnh/video tạo bằng Google Flow" if used_flow else "")
+    desc = s["description"].strip()
+    tm = json.loads((job / "timing.json").read_text(encoding="utf-8")) if (job / "timing.json").exists() else None
+    ch = chapters(s, tm) if tm and s.get("format") == "long" else []
+    if ch:
+        desc += "\n\nNội dung chính:\n" + "\n".join(ch)
+    rev = s.get("review") or {}
+    srcs, seen = [], set()
+    for x in (rev.get("sources") or []) + (s.get("sources") or []):
+        key = re.sub(r"[\W_]+", "", slugify(str(x)))[:40]  # bỏ trùng dù khác dấu gạch/khoảng trắng
+        if key and key not in seen:
+            seen.add(key)
+            srcs.append(str(x).strip())
+    srcs = srcs[:6]
+    if srcs:
+        desc += "\n\nTham khảo: " + "; ".join(srcs) + "."
+    if rev.get("disclaimer"):
+        desc += "\n\n" + rev["disclaimer"]
     meta = {
-        "title": s["title"],
-        "description": s["description"] + f"\n\nNội dung có sử dụng AI hỗ trợ ({parts}).",
+        "title": s["title"][:100],
+        "description": desc + f"\n\nNội dung có sử dụng AI hỗ trợ ({parts}).",
         "ai_disclosure": ("Khi đăng: YouTube bật 'Altered or synthetic content'; TikTok bật nhãn 'AI-generated content'."
                           if used_flow else ""),
         "hashtags": s["hashtags"],
         "status": "CHỜ DUYỆT - chưa đăng",
         "video": f"{job.name}.mp4",
+        "format": s.get("format", "short"),
     }
+    if (job / "thumbnail.jpg").exists():
+        meta["thumbnail"] = "thumbnail.jpg"
+    if (job / "subtitles.srt").exists():
+        meta["subtitles"] = "subtitles.srt"
+    if s.get("products"):
+        meta["affiliate_ideas"] = s["products"]
+    if rev:
+        meta["review"] = {"verdict": rev.get("verdict"), "score": rev.get("score"), "file": "review.md"}
     old = json.loads((job / "meta.json").read_text(encoding="utf-8")) if (job / "meta.json").exists() else {}
     if old.get("youtube"):  # đã đăng: không làm mất link/trạng thái
         meta["youtube"], meta["status"] = old["youtube"], old.get("status", meta["status"])
@@ -577,8 +913,8 @@ def stage_publish(job: Path, args) -> None:
             log(f"ĐĂNG YOUTUBE LỖI: {e}")
 
 
-FUNCS = {"script": stage_script, "tts": stage_tts, "media": stage_media, "compose": stage_compose, "check": stage_check,
-         "render": stage_render, "meta": stage_meta, "publish": stage_publish}
+FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "compose": stage_compose,
+         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "meta": stage_meta, "publish": stage_publish}
 
 
 def main() -> None:
@@ -592,8 +928,19 @@ def main() -> None:
                          "auto: Edge, lỗi thì cả video dùng giọng offline; piper: Piper offline")
     ap.add_argument("--vieneu-voice", default=VIENEU_DEFAULT, help="giọng VieNeu, ví dụ \"Thiện Minh\", \"Trúc Ly\"")
     ap.add_argument("--piper-voice", default=PIPER_DEFAULT, help="tên file giọng trong voices/ (không có .onnx)")
-    ap.add_argument("--rate", default="+0%", help='tốc độ đọc Edge TTS, ví dụ "+10%%"')
-    ap.add_argument("--scenes", type=int, default=5)
+    ap.add_argument("--rate", default="+0%", help='tốc độ đọc, ví dụ "-10%%" (video dài mặc định -10%%)')
+    ap.add_argument("--scenes", type=int, default=5, help="số cảnh (Shorts)")
+    ap.add_argument("--format", choices=["short", "long"], default="short",
+                    help="short: Shorts 9:16 ~30-45s; long: video dài 16:9 có chương, thumbnail")
+    ap.add_argument("--minutes", type=float, default=8, help="độ dài mục tiêu cho video dài (phút)")
+    ap.add_argument("--visual", choices=["image", "video"], default="image",
+                    help="video dài: image = ảnh Flow + hiệu ứng (0 credit); video = chủ yếu clip Flow (tốn credit)")
+    ap.add_argument("--flow-budget", type=int, default=300, help="tổng credit Flow tối đa cho cả video")
+    ap.add_argument("--video-model", default="Veo 3.1 - Lite", help="model clip Flow (Veo 3.1 - Lite: 10 credit/8s)")
+    ap.add_argument("--workers", default="auto", help="số luồng render; >1 nhanh hơn nhưng lưu tạm mọi khung hình (~2,3 GB mỗi phút 1080p) nên cần nhiều ổ trống")
+    ap.add_argument("--no-review", action="store_true", help="bỏ bước biên tập/kiểm chứng bằng Claude")
+    ap.add_argument("--no-music", action="store_true", help="không trộn nhạc nền (music/)")
+    ap.add_argument("--music-volume", type=float, default=0.14, help="âm lượng nhạc nền (0-1)")
     ap.add_argument("--no-images", dest="images", action="store_false", help="không tạo ảnh nhân vật bằng Flow")
     ap.add_argument("--no-flow", action="store_true", help="bỏ qua hẳn bước Flow (chỉ đồ họa code)")
     ap.add_argument("--max-credits", type=int, default=30, help="tối đa credit Flow cho MỖI ảnh/video (mặc định 30)")
@@ -618,6 +965,8 @@ def main() -> None:
     ap.add_argument("--channel", help="tên kênh (logo chữ cái góc dưới-phải; mặc định đọc brand.json)")
     ap.add_argument("--logo", help="file logo kênh (png/jpg/webp, nên vuông)")
     args = ap.parse_args()
+    if args.format == "long" and args.rate == "+0%":
+        args.rate = "-10%"  # video dài cho người lớn tuổi: đọc chậm hơn một chút
 
     if not args.slug:
         if not args.topic:

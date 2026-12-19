@@ -40,8 +40,11 @@ def vieneu_voices() -> list[tuple[str, str]]:
         return [("Thiện Minh", "Thiện Minh")]
     return [(v["label"], v["name"]) for v in json.loads(f.read_text(encoding="utf-8"))]
 STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
-STAGE_VI = {"script": "Kịch bản", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "compose": "Dựng",
-            "check": "Kiểm tra", "render": "Render", "meta": "Metadata", "publish": "Đăng"}
+FMT_CHOICES = {"Shorts 9:16 (~30-45 giây)": "short", "Video dài 16:9 (có chương, thumbnail)": "long"}
+VISUAL_CHOICES = {"Ảnh Flow + hiệu ứng (0 credit)": "image", "Chủ yếu clip Flow (tốn credit)": "video"}
+STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow",
+            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "meta": "Metadata",
+            "publish": "Đăng"}
 PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
                    "Công khai": "public"}
 CLIENT_SECRET = ROOT / "client_secret.json"
@@ -107,6 +110,16 @@ def job_view(slug: str | None):
         note = (f"**YouTube:** [{yt['url']}]({yt['url']}) · chế độ **{yt.get('privacy')}**"
                 + (f" · hẹn giờ {yt['publish_at']}" if yt.get("publish_at") else "")
                 + f" · [mở YouTube Studio]({yt['studio']})\n\n" + note)
+    rv = meta.get("review")
+    if rv:
+        note += (f"\n\n**Biên tập/kiểm chứng:** {rv.get('verdict')} ({rv.get('score')}/10). "
+                 f"Danh sách PHẢI tự kiểm trước khi đăng: `{job / 'review.md'}`")
+    if meta.get("thumbnail"):
+        note += f"\n\n**Thumbnail:** `{job / meta['thumbnail']}`"
+    if meta.get("subtitles"):
+        note += f" · **Phụ đề:** `{job / meta['subtitles']}`"
+    if meta.get("affiliate_ideas"):
+        note += "\n\n**Gợi ý gắn affiliate (tự chọn sản phẩm, công khai link):** " + "; ".join(meta["affiliate_ideas"])
     if not video.exists():
         note = "Chưa có video (job chưa chạy xong). " + note
     return (str(video) if video.exists() else None, meta.get("title", ""), meta.get("description", ""),
@@ -136,7 +149,7 @@ def piper_voices() -> list[str]:
     return sorted(f.stem for f in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.exists() else []
 
 
-def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when) -> list[str]:
+def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on) -> list[str]:
     a = ["--lang", lang, "--scenes", str(int(scenes)), "--max-credits", str(int(max_credits)),
          "--tts", TTS_CHOICES.get(tts, "auto")]
     a += ["--style", STYLE_CHOICES.get(style, "karaoke"), "--transition", TRANS_CHOICES.get(transition, "mix")]
@@ -150,8 +163,13 @@ def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, 
         a.append("--flow")
     if not images:
         a.append("--no-images")
-    if not images and not flow_video:
+    if not images and not flow_video and VISUAL_CHOICES.get(visual) != "video":
         a.append("--no-flow")
+    if FMT_CHOICES.get(fmt) == "long":
+        a += ["--format", "long", "--minutes", str(float(minutes)), "--visual", VISUAL_CHOICES.get(visual, "image"),
+              "--flow-budget", str(int(budget or 0))]
+    if not review_on:
+        a.append("--no-review")
     return a
 
 
@@ -295,7 +313,7 @@ def run_pipeline(cmd: list[str], slug: str):
 
 
 # ---------------------------------------------------------------- actions
-def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when):
+def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on):
     topic = (topic or "").strip()
     if not T.get(cat):
         yield ("Chọn chủ đề chính trước (tạo ở tab Chủ đề chính).", "⛔ Chưa chọn chủ đề chính", *job_view(None))
@@ -304,17 +322,17 @@ def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts,
         yield ("Nhập chủ đề video trước.", "", *job_view(None))
         return
     slug = unique_slug(topic)
-    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when)]
+    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on)]
     yield from run_pipeline(cmd, slug)
 
 
-def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when):
+def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on):
     if not slug:
         yield ("Chọn một video trong danh sách.", "", *job_view(None))
         return
     stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
     cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
-           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when)]
+           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on)]
     yield from run_pipeline(cmd, slug)
 
 
@@ -374,8 +392,11 @@ def list_analyses(cat: str | None = None) -> list[str]:
     for d in ANALYSIS.iterdir():
         if not (d / "report.md").exists():
             continue
-        c = json.loads((d / "data.json").read_text(encoding="utf-8")).get("category", {}).get("id") \
-            if (d / "data.json").exists() else None
+        c = None
+        if (d / "data.json").exists():
+            dj = json.loads((d / "data.json").read_text(encoding="utf-8"))
+            c = (dj.get("category") or {}).get("id") if isinstance(dj.get("category"), dict) \
+                else (dj.get("meta") or {}).get("category")
         if c in (cat, None):  # của chủ đề đang chọn, hoặc báo cáo cũ chưa gắn chủ đề
             out.append(d.name)
     return sorted(out, reverse=True)
@@ -386,7 +407,7 @@ def open_analysis(name):
         return "Chọn một báo cáo.", "", gr.update(choices=[], value=None)
     d = ANALYSIS / name
     ideas = json.loads((d / "analysis.json").read_text(encoding="utf-8")).get("ideas", [])
-    topics = [i.get("topic", "") for i in ideas if i.get("topic")]
+    topics = [i.get("topic") or i.get("title") for i in ideas if i.get("topic") or i.get("title")]
     return (f"📄 `{d / 'report.md'}`", (d / "report.md").read_text(encoding="utf-8"),
             gr.update(choices=topics, value=topics[0] if topics else None))
 
@@ -401,6 +422,46 @@ def run_analysis(cat, url, n_ideas, lang):
         return
     out = []
     for line in stream([str(PY), "-u", "analyzer.py", url, "--ideas", str(int(n_ideas)), "--lang", lang, "--category", cat]):
+        if line.startswith("__EXIT__"):
+            m = re.search(r"Báo cáo: (.+?report\.md)", "\n".join(out))
+            if line != "__EXIT__0" or not m:
+                yield "❌ " + "\n".join(out[-4:]), "", gr.update(), gr.update(choices=list_analyses(cat))
+                return
+            name = Path(m.group(1)).parent.name
+            st, rep_md, ideas = open_analysis(name)
+            yield "✅ Xong. " + st, rep_md, ideas, gr.update(choices=list_analyses(cat), value=name)
+            return
+        out.append(line)
+        yield "⏳ " + line, "", gr.update(), gr.update()
+
+
+def use_idea(idea, report):
+    """Điền ý tưởng sang tab Tạo video; ý tưởng từ báo cáo ngách có sẵn định dạng/độ dài thì chọn luôn."""
+    fmt_u, min_u = gr.update(), gr.update()
+    f = ANALYSIS / (report or "") / "analysis.json"
+    if idea and report and f.exists():
+        for i in json.loads(f.read_text(encoding="utf-8")).get("ideas", []):
+            if (i.get("topic") or i.get("title")) == idea:
+                if str(i.get("format", "")).lower().startswith("long"):
+                    fmt_u = gr.update(value=[k for k, v in FMT_CHOICES.items() if v == "long"][0])
+                    try:
+                        min_u = gr.update(value=max(1.0, min(12.0, float(i.get("minutes") or 8))))
+                    except (TypeError, ValueError):
+                        pass
+                elif str(i.get("format", "")).lower().startswith("short"):
+                    fmt_u = gr.update(value=[k for k, v in FMT_CHOICES.items() if v == "short"][0])
+                break
+    return idea, gr.Tabs(selected="create"), fmt_u, min_u
+
+
+def run_niche(cat, seeds, n_ideas, lang):
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước.", "", gr.update(), gr.update()
+        return
+    cmd = [str(PY), "-u", "niche.py"] + ([seeds.strip()] if (seeds or "").strip() else []) + [
+        "--category", cat, "--ideas", str(int(n_ideas) * 2), "--lang", lang]
+    out = []
+    for line in stream(cmd):
         if line.startswith("__EXIT__"):
             m = re.search(r"Báo cáo: (.+?report\.md)", "\n".join(out))
             if line != "__EXIT__0" or not m:
@@ -430,7 +491,7 @@ khai. Ứng dụng ở trạng thái *Testing* thì phải kết nối lại sau
 CSS = "#log textarea { font-family: Consolas, monospace; font-size: 12px; }"
 
 with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
-    gr.Markdown("## VidAT: tạo video ngắn tự động\nChủ đề → kịch bản (Claude) → giọng đọc → ảnh/clip Google Flow → MP4 9:16. "
+    gr.Markdown("## VidAT: tạo video ngắn tự động\nChủ đề → kịch bản (Claude) → giọng đọc → ảnh/clip Google Flow → MP4 (Shorts 9:16 hoặc video dài 16:9). "
                 "Chỉ đăng YouTube khi bạn bật (mặc định **riêng tư** để duyệt); TikTok đăng tay.")
     _tc = topic_choices()
     cat_sel = gr.Dropdown(_tc, value=_tc[0][1] if _tc else None, label="Chủ đề chính (phân tích, tạo video, đăng đều theo chủ đề này)",
@@ -455,6 +516,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             yt_privacy = gr.Dropdown(list(PRIVACY_CHOICES), value=list(PRIVACY_CHOICES)[0], label="Chế độ YouTube")
             yt_when = gr.Textbox(label="Hẹn giờ công khai (tùy chọn)", placeholder="2026-12-25T19:00:00+07:00")
         with gr.Row():
+            fmt = gr.Radio(list(FMT_CHOICES), value=list(FMT_CHOICES)[0], label="Định dạng")
+            minutes = gr.Slider(1, 12, value=8, step=0.5, label="Độ dài video dài (phút)")
+            visual = gr.Radio(list(VISUAL_CHOICES), value=list(VISUAL_CHOICES)[0], label="Hình ảnh (video dài)")
+            budget = gr.Number(value=300, label="Ngân sách credit Flow cả video", precision=0)
+            review_on = gr.Checkbox(value=True, label="Biên tập + kiểm chứng bằng Claude")
+        with gr.Row():
             style = gr.Dropdown(list(STYLE_CHOICES), value=list(STYLE_CHOICES)[0], label="Phong cách phụ đề")
             transition = gr.Dropdown(list(TRANS_CHOICES), value=list(TRANS_CHOICES)[0], label="Chuyển cảnh")
 
@@ -474,7 +541,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             desc = gr.Textbox(label="Mô tả", lines=4, buttons=["copy"])
             tags = gr.Textbox(label="Hashtag", buttons=["copy"])
             note = gr.Markdown()
-            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when],
+            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on],
                      [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
 
         with gr.Tab("Thư viện"):
@@ -509,7 +576,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                          concurrency_id="youtube")
             jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
             open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
-            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when],
+            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
 
         with gr.Tab("Phân tích", id="analyze"):
@@ -527,10 +594,15 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             with gr.Row():
                 a_idea = gr.Dropdown(choices=[], label="Ý tưởng", scale=4)
                 a_use = gr.Button("Dùng làm chủ đề video", variant="primary", scale=1)
+            with gr.Row():
+                n_seeds = gr.Textbox(label="Tìm ngách tiềm năng: chủ đề hạt giống (cách nhau dấu phẩy; để trống = theo chủ đề chính)",
+                                     scale=4)
+                n_go = gr.Button("Tìm ngách", variant="primary", scale=1)
             a_report = gr.Markdown()
+            n_go.click(run_niche, [cat_sel, n_seeds, a_n, lang], [a_status, a_report, a_idea, a_old], concurrency_id="analyze")
             a_go.click(run_analysis, [cat_sel, a_url, a_n, lang], [a_status, a_report, a_idea, a_old], concurrency_id="analyze")
             a_open.click(open_analysis, a_old, [a_status, a_report, a_idea])
-            a_use.click(lambda t: (t, gr.Tabs(selected="create")), a_idea, [topic, tabs])
+            a_use.click(use_idea, [a_idea, a_old], [topic, tabs, fmt, minutes])
 
         with gr.Tab("Chủ đề chính", id="topics"):
             gr.Markdown("Mỗi **chủ đề chính** là một kênh: mô tả định hướng (Claude bám theo khi viết kịch bản và gợi ý ý "
