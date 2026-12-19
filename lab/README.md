@@ -1,0 +1,198 @@
+# Pipeline video ngắn tự động (không dùng API key)
+
+Chủ đề → kịch bản (Claude Code subscription) → giọng đọc (VieNeu offline; Edge/Kokoro cho tiếng Anh) →
+ảnh/clip minh họa (Google Flow, tự động qua Chrome riêng) → dựng HyperFrames → MP4 9:16 (render bằng Docker)
+→ `meta.json` → (tùy chọn) đăng YouTube ở chế độ riêng tư để duyệt.
+
+## Giao diện (khuyên dùng)
+
+Bấm đúp **VidAT** trên Desktop (hoặc `lab\VidAT.bat`). Trình duyệt mở `http://127.0.0.1:7860` (chỉ trên máy này).
+Cửa sổ đen đi kèm là app: đóng nó để tắt. Cần Docker Desktop đang chạy và máy đã đăng nhập Claude Code.
+
+- **Tạo video**: nhập chủ đề, bấm Tạo video, xem tiến trình; xong thì xem video và copy tiêu đề/mô tả/hashtag.
+- **Tùy chọn**: ngôn ngữ, số cảnh, ảnh Flow (0 credit), clip Flow cảnh mở đầu (~24 credit), giới hạn credit.
+- **Tùy chọn** còn có **phong cách phụ đề** và **kiểu chuyển cảnh** (xem mục "Phụ đề và hiệu ứng").
+- **Thư viện**: chọn video đã làm, bấm Mở; chạy lại từ một bước (ví dụ đổi logo → chạy lại từ "Dựng").
+- **Phân tích**: dán link kênh YouTube/TikTok hoặc website → báo cáo + ý tưởng; bấm "Dùng làm chủ đề video".
+- **Chủ đề chính**: danh mục kênh. Ô **Chủ đề chính** trên cùng quyết định video mới, phân tích và Thư viện thuộc chủ đề nào.
+- **Cài đặt**: tên kênh + logo, đăng nhập/kiểm tra Flow, kiểm tra môi trường.
+
+Mỗi lúc chỉ chạy một video; bấm thêm sẽ xếp hàng.
+
+## Cài một lần
+
+```powershell
+cd E:\DEV\VidAT\lab
+.\venv\Scripts\python.exe flow_client.py login   # Chrome riêng mở ra: đăng nhập Google, vào được Flow thì ĐÓNG cửa sổ
+.\venv\Scripts\python.exe flow_client.py check   # phải báo "đã đăng nhập: True"
+```
+
+Profile đăng nhập nằm ở `lab\.flow-profile` (chứa cookie Google: không chia sẻ, không commit).
+Nếu `check` báo profile đang bận, đóng hết cửa sổ Chrome của profile đó.
+
+## Chạy
+
+```powershell
+cd E:\DEV\VidAT\lab
+$env:PYTHONIOENCODING = "utf-8"
+.\venv\Scripts\python.exe pipeline.py "Chủ đề video" --lang vi --scenes 5          # ảnh Flow, 0 credit
+.\venv\Scripts\python.exe pipeline.py "Chủ đề video" --lang vi --scenes 5 --flow   # + 1 clip video cảnh mở đầu (~24 credit)
+```
+
+Kết quả ở `jobs\<slug>\`: `<slug>.mp4`, `meta.json`, `script.json`, `img\`, `flow\`, `check.log`.
+
+| Tùy chọn | Ý nghĩa |
+|---|---|
+| `--flow` | thêm clip video Flow cho cảnh hook (tốn credit) |
+| `--no-images` | không tạo ảnh nhân vật (cảnh dùng hình vẽ code) |
+| `--no-flow` | bỏ hẳn Flow, chỉ đồ họa code |
+| `--max-credits N` | không bấm tạo nếu một mục tốn hơn N credit (mặc định 30) |
+| `--headless` | chạy Chrome của Flow ẩn (nên thử có cửa sổ trước) |
+| `--style S` | phụ đề: `karaoke` (mặc định), `pill`, `bold`, `minimal` |
+| `--transition T` | chuyển cảnh: `mix` (luân phiên, mặc định), `fade`, `push`, `slide`, `zoom`, `flash`, `leak` |
+
+Cảnh nào Flow lỗi thì tự dùng hình vẽ code, video vẫn ra. Gặp CAPTCHA hoặc hết phiên đăng nhập thì tool dừng
+và báo; chạy `flow_client.py login` rồi tiếp tục bằng `--from-stage media`.
+
+## Phụ đề và hiệu ứng
+
+Phần dựng nằm trong `compose.py` (ý tưởng lấy từ registry HyperFrames: caption-pill-karaoke, caption-highlight,
+caption-kinetic-slam, organic-light-leak-overlay, transitions-*), viết lại gọn trong một timeline GSAP.
+
+- **Bố cục**: ảnh/clip phủ toàn khung, giữa khung để trống. Tiêu đề cảnh ở trên (y≈372), phụ đề ở đáy vùng an toàn
+  chung của TikTok/Reels/Shorts (đáy chữ ≤ y 1248, x 120–780 để tránh cột nút bên phải). Chỉ làm tối mép trên/dưới.
+- **Phụ đề theo cụm 2–6 từ**, mỗi lúc một cụm. Thời điểm từng từ lấy từ khoảng lặng trong giọng đọc (ffmpeg
+  `silencedetect`) rồi chia theo độ dài từ: khớp theo câu, không cần nhận dạng giọng nói.
+- **Phong cách**: `karaoke` (chữ trắng viền đen, từ đang đọc vàng và nảy), `pill` (hộp nền tối, tô nền từ đang đọc),
+  `bold` (1–2 từ cỡ lớn đập vào luân phiên trái/phải), `minimal` (chữ thanh, gạch chân từ đang đọc).
+- **Chuyển động**: mỗi cảnh một kiểu máy quay (zoom vào/ra, lia trái/phải/lên), chuyển cảnh chồng hình 0,45 s
+  (mờ dần, đẩy, trượt, phóng mờ, chớp sáng, vệt sáng), tiêu đề trồi lên kèm gạch chân vẽ ra, thanh tiến độ trên cùng.
+
+## Phân tích kênh / website
+
+```powershell
+.\venv\Scripts\python.exe analyzer.py "https://www.youtube.com/@tenkenh" --ideas 10
+.\venv\Scripts\python.exe analyzer.py "https://www.tiktok.com/@tenkenh"
+.\venv\Scripts\python.exe analyzer.py "https://example.com"
+```
+
+- YouTube/TikTok: `yt-dlp` đọc metadata công khai (tiêu đề, lượt xem, thời lượng) của ~40 video gần nhất mỗi tab.
+  Không tải video, không đăng nhập, không API key. YouTube Shorts thường không có số lượt xem ở chế độ này.
+  TikTok hay chặn công cụ tự động: lỗi thì thử lại sau.
+- Website: đọc trang chủ (tiêu đề, mô tả, heading, tiêu đề bài viết).
+- Claude Code (không bật công cụ nào, dữ liệu chỉ được coi là dữ liệu) viết báo cáo: ngách, khán giả, trụ cột nội
+  dung, nội dung nổi bật, mẫu hook/tiêu đề, khoảng trống, và ý tưởng video có góc nhìn riêng.
+- Kết quả ở `analysis\<tên>-<thời gian>\`: `report.md`, `analysis.json`, `data.json`.
+- Ý tưởng chỉ để lấy cảm hứng: không chép tiêu đề, kịch bản, nhân vật hay hình ảnh của người khác.
+
+## Chủ đề chính (mỗi chủ đề một kênh)
+
+Mỗi chủ đề chính có: tên, **định hướng kênh** (ngách, khán giả, giọng điệu: Claude bám theo khi viết kịch bản và gợi ý
+ý tưởng), tên kênh + logo hiện trong video, và **một kênh YouTube riêng**.
+
+- Tạo video và phân tích **bắt buộc** chọn chủ đề chính. Video ghi chủ đề vào `jobs\<slug>\job.json`; chạy lại một
+  video luôn giữ chủ đề cũ (chạy với chủ đề khác sẽ bị từ chối).
+- **Chỉ đăng vào đúng kênh của chủ đề**: trước khi đăng, tool hỏi YouTube ID kênh của token và so với kênh đã gắn cho
+  chủ đề; lệch là từ chối. Video chưa gắn chủ đề không đăng được: vào Thư viện, bỏ tích "Chỉ video của chủ đề đang
+  chọn", chọn video, bấm **Gắn video này vào chủ đề đang chọn**. Video đã đăng thì không đổi chủ đề được.
+- Logo/tên kênh của chủ đề thay cho logo mặc định trong Cài đặt (chạy lại từ bước "Dựng" để áp vào video cũ).
+- Xóa chủ đề sẽ xóa kết nối YouTube của nó; video đã làm vẫn giữ nguyên.
+
+```powershell
+.\venv\Scripts\python.exe topics.py add "Sức khỏe mỗi ngày" --desc "Mẹo sức khỏe cho dân văn phòng" --channel "Sống Khỏe"
+.\venv\Scripts\python.exe topics.py list
+.\venv\Scripts\python.exe topics.py assign <slug> <chủ-đề-id>          # gắn video cũ
+.\venv\Scripts\python.exe pipeline.py "Chủ đề video" --category <chủ-đề-id> --upload youtube
+.\venv\Scripts\python.exe analyzer.py "https://www.youtube.com/@kenh" --category <chủ-đề-id>
+```
+
+Dữ liệu: `topics.json`, logo ở `topics\<id>\`, token YouTube ở `.youtube\<id>.json` (giữ kín).
+
+## Đăng YouTube
+
+Dùng **YouTube Data API v3 chính thức** (miễn phí, OAuth). Thiết lập một lần:
+
+1. [Google Cloud Console](https://console.cloud.google.com/): tạo dự án, bật **YouTube Data API v3**.
+2. **Google Auth Platform**: tạo màn hình đồng ý loại External, thêm Gmail của bạn vào **Test users**.
+3. **Clients → Create client → Desktop app**, tải JSON, lưu thành `lab\client_secret.json`
+   (hoặc kéo vào ô trong tab Cài đặt).
+4. Với mỗi chủ đề: `.\venv\Scripts\python.exe youtube_upload.py auth <chủ-đề-id>` (hoặc nút **Kết nối kênh YouTube
+   cho chủ đề này** ở tab Chủ đề chính): chọn đúng tài khoản/kênh (kênh thương hiệu cũng được), cho phép.
+   Một `client_secret.json` dùng chung cho mọi kênh.
+
+```powershell
+.\venv\Scripts\python.exe youtube_upload.py upload <slug>                      # riêng tư (mặc định)
+.\venv\Scripts\python.exe youtube_upload.py upload <slug> --publish-at 2026-12-25T19:00:00+07:00
+.\venv\Scripts\python.exe youtube_upload.py upload <slug> --dry-run            # chỉ xem dữ liệu sẽ gửi
+.\venv\Scripts\python.exe pipeline.py "Chủ đề" --category <id> --upload youtube  # tạo xong tự đăng
+```
+
+- Mỗi video được khai báo **nội dung tổng hợp** (`containsSyntheticMedia`), không dành cho trẻ em, kèm hashtag.
+- **Dự án API chưa qua kiểm duyệt của Google thì video bị giữ ở chế độ riêng tư**, dù chọn công khai.
+  Vào YouTube Studio xem lại rồi công khai. Muốn đăng công khai tự động phải xin kiểm duyệt (audit) với Google.
+- Ứng dụng OAuth ở trạng thái *Testing* thì phiên đăng nhập hết hạn sau 7 ngày: bấm Kết nối lại.
+- Hạn mức mặc định khoảng 100 lần đăng/ngày. Kết quả (link, Studio) ghi vào `meta.json` và hiện trong Thư viện.
+- Tự đăng bị bỏ qua nếu bước kiểm tra còn lỗi. Video đã đăng sẽ không đăng lại trừ khi thêm `--force`.
+- `client_secret.json` và thư mục `.youtube\\` là thông tin đăng nhập: không chia sẻ, không commit.
+
+## TikTok
+
+Chưa tự động. API đăng của TikTok (Content Posting API) cần đăng ký ứng dụng nhà phát triển; chưa qua kiểm duyệt
+thì chỉ đăng được ở chế độ riêng tư, tài khoản phải để riêng tư, tối đa 5 người dùng/ngày. Tự động hóa trang web
+TikTok dễ bị khóa tài khoản nên tool không làm. Hiện đăng tay: lấy file `.mp4` và tiêu đề/hashtag trong Thư viện,
+bật nhãn "AI-generated content".
+
+## Logo kênh và nhãn AI
+
+Tạo `lab\brand.json` (mẫu: `brand.example.json`), ví dụ `{"channel": "Tên kênh", "logo": "E:/.../logo.png"}`,
+hoặc truyền `--channel` / `--logo` mỗi lần chạy. Logo nên vuông; được cắt tròn, đường kính 150 px, nền đặc.
+Không có logo thì dùng chữ cái đầu tên kênh.
+
+Logo nằm góc dưới-phải, phủ đúng chỗ dấu ✦ của Flow (tâm x=910, y=1762). Nếu Flow đổi vị trí dấu, sửa `#brand`
+trong `compose.py`. Vì dấu ✦ bị phủ, video nào có ảnh/clip Flow sẽ tự hiện nhãn "Hình ảnh minh họa tạo bằng AI"
+ở trên, và `meta.json` nhắc bật nhãn AI khi đăng (YouTube "Altered or synthetic content", TikTok "AI-generated").
+Góc dưới-phải nằm cạnh nút bấm của TikTok/Shorts nên có thể bị che một phần khi xem trên app.
+
+## Chạy lại từng bước
+
+| Muốn | Lệnh |
+|---|---|
+| Sửa `script.json` bằng tay rồi làm lại giọng + video | `pipeline.py --slug <slug> --from-stage tts` |
+| Tạo lại ảnh một cảnh | xóa `jobs\<slug>\img\scene-N.jpg`, chạy `--from-stage media` |
+| Tự bỏ ảnh/clip vào thay | lưu `img\scene-N.jpg` hoặc `flow\scene-N.mp4`, chạy `--from-stage compose` |
+| Chỉ dựng + render lại (đổi giao diện) | `pipeline.py --slug <slug> --from-stage compose` |
+| Dùng script tự viết, bỏ qua Claude | `pipeline.py --script file.json --slug <slug>` |
+| Render local thay vì Docker | thêm `--no-docker` |
+
+Xóa `jobs\<slug>\audio\sN.mp3` nếu muốn đọc lại đúng cảnh N sau khi sửa text.
+
+## Giọng đọc
+
+| Chế độ (`--tts` / giao diện) | Ý nghĩa |
+|---|---|
+| `vieneu` (mặc định) | VieNeu-TTS v3 Turbo, offline trên CPU, ~20 giây cho cả video. Giọng mặc định **Thiện Minh** (`--vieneu-voice`). Tiếng Anh tự chuyển sang `auto`. |
+| `auto` | Edge TTS trước; Edge từ chối 4 lần thì đọc lại **cả video** bằng VieNeu (tiếng Anh: Kokoro). |
+| `edge` | Chỉ Edge (cần mạng, hay lỗi theo đợt), thử tới 8 lần. |
+| `piper` | Piper offline, chất lượng thấp, chỉ để dự phòng cuối. |
+
+VieNeu chạy trong venv riêng `lab\venv-vieneu` (Python 3.12, cài theo `requirements-vieneu.txt`; phải giữ
+`tokenizers<1.0`). Mô hình (~580 MB) ở `%USERPROFILE%\.cache\huggingface`. 25 giọng có sẵn: danh sách ở
+`voices\vieneu-voices.json`. Giấy phép Apache-2.0, cho dùng thương mại;
+âm thanh có watermark ẩn đánh dấu giọng AI. Giọng đọc mỗi lần hơi khác nhau (mô hình có tính ngẫu nhiên).
+Đổi giọng cho video cũ: chạy lại từ bước Giọng đọc.
+
+Cài lại VieNeu nếu cần:
+
+```powershell
+E:\PYTHON\python.exe -m venv venv-vieneu
+.\venv-vieneu\Scripts\python.exe -m pip install -r requirements-vieneu.txt
+```
+
+## Lưu ý
+
+- Luôn xem video và kiểm tra sự thật trước khi đăng. Claude có thể viết sai.
+- Tự động hóa giao diện web Flow có thể trái điều khoản Google; chạy vừa phải, tool không lách CAPTCHA.
+- Mỗi lần chạy tạo một dự án mới trong Flow (xóa bớt trong Flow nếu nhiều).
+- Giao diện Flow thay đổi thì bộ chọn nút trong `flow_client.py` có thể cần sửa.
+- Edge TTS là dịch vụ không chính thức, hay lỗi 1006 theo đợt; chế độ `auto` tự chuyển sang Piper.
+- Tắt telemetry của HyperFrames (`DO_NOT_TRACK`) đã được đặt trong script.

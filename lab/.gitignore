@@ -1,0 +1,16 @@
+.flow-profile/
+venv/
+venv-vieneu/
+jobs/
+voices/*.onnx
+brand/
+analysis/
+.youtube-token.json
+client_secret.json
+.youtube/
+topics/
+__pycache__/
+*.log
+.hyperframes/
+brand.json
+topics.json

@@ -1,0 +1,234 @@
+"""Đăng video lên YouTube qua YouTube Data API v3 chính thức (OAuth, miễn phí).
+
+    python youtube_upload.py auth <chủ-đề-id>          # kết nối kênh YouTube cho một chủ đề chính (mở trình duyệt)
+    python youtube_upload.py status <chủ-đề-id>        # xem chủ đề đang nối với kênh nào
+    python youtube_upload.py upload <slug> [--privacy private|unlisted|public] [--publish-at 2026-12-25T19:00:00+07:00]
+    python youtube_upload.py upload <slug> --dry-run   # chỉ in dữ liệu sẽ gửi, không đăng
+
+Mỗi chủ đề chính (topics.py) có kênh YouTube riêng. Video chỉ được đăng lên kênh của đúng chủ đề nó thuộc về:
+tool kiểm tra ID kênh của token khớp với kênh đã gắn cho chủ đề, lệch thì từ chối.
+
+Cần file lab/client_secret.json (OAuth client loại "Desktop app" tạo trong Google Cloud Console, bật
+YouTube Data API v3); một client dùng chung cho mọi kênh. Token mỗi chủ đề ở lab/.youtube/<id>.json (giữ kín).
+
+Lưu ý của Google: dự án API chưa qua kiểm duyệt (audit) thì mọi video đăng qua API bị khóa ở chế độ RIÊNG TƯ.
+Tool mặc định đăng riêng tư; bạn xem lại trong YouTube Studio rồi tự chuyển sang công khai.
+Video luôn được khai báo "nội dung tổng hợp/chỉnh sửa" (containsSyntheticMedia) vì có dùng AI.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+JOBS = ROOT / "jobs"
+CLIENT_SECRET = ROOT / "client_secret.json"
+sys.path.insert(0, str(ROOT))
+import topics as T  # noqa: E402
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+CATEGORY = {"education": "27", "people": "22", "howto": "26", "entertainment": "24", "science": "28"}
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+class NeedSetup(RuntimeError):
+    pass
+
+
+def credentials(tid: str, interactive: bool = False):
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    TOKEN = T.token_path(tid)
+    TOKEN.parent.mkdir(exist_ok=True)
+    creds = None if interactive or not TOKEN.exists() else Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
+    if creds and creds.valid:
+        return creds
+    if creds and creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+            TOKEN.write_text(creds.to_json(), encoding="utf-8")
+            return creds
+        except Exception as e:  # noqa: BLE001  (token hết hạn/bị thu hồi -> cần kết nối lại)
+            log(f"Token hết hạn hoặc bị thu hồi ({e.__class__.__name__}).")
+    if not interactive:
+        raise NeedSetup(f"Chủ đề '{tid}' chưa kết nối YouTube (hoặc phiên hết hạn). Kết nối lại trong tab Chủ đề chính.")
+    if not CLIENT_SECRET.exists():
+        raise NeedSetup(f"Thiếu {CLIENT_SECRET.name}. Xem README mục 'Đăng YouTube' để tạo OAuth client.")
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET), SCOPES)
+    creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=True,
+                                  authorization_prompt_message="Mở trình duyệt để cấp quyền: {url}",
+                                  success_message="Đã kết nối YouTube. Có thể đóng tab này.", timeout_seconds=300,
+                                  prompt="select_account consent")
+    TOKEN.write_text(creds.to_json(), encoding="utf-8")
+    return creds
+
+
+def service(tid: str, interactive: bool = False):
+    from googleapiclient.discovery import build
+
+    return build("youtube", "v3", credentials=credentials(tid, interactive), cache_discovery=False)
+
+
+def channel_info(yt) -> tuple[str, str]:
+    r = yt.channels().list(part="snippet", mine=True).execute()
+    items = r.get("items") or []
+    if not items:
+        raise NeedSetup("Tài khoản vừa chọn chưa có kênh YouTube.")
+    return items[0]["id"], items[0]["snippet"]["title"]
+
+
+def connect(tid: str) -> None:
+    cat = T.require(tid)
+    yt = service(tid, interactive=True)
+    cid, title = channel_info(yt)
+    other = T.channel_owner(cid, except_tid=tid)
+    if other:
+        log(f"Lưu ý: kênh '{title}' cũng đang gắn với chủ đề '{other['name']}'.")
+    old = cat.get("youtube", {}).get("channel_id")
+    if old and old != cid:
+        log(f"Đổi kênh của chủ đề '{cat['name']}': {cat['youtube'].get('channel_title')} -> {title}")
+    T.set_youtube(tid, cid, title)
+    log(f"Đã kết nối kênh: {title} ({cid}) cho chủ đề '{cat['name']}'")
+
+
+def bound_service(tid: str):
+    """Service của chủ đề, chỉ khi token đúng kênh đã gắn cho chủ đề."""
+    cat = T.require(tid)
+    want = cat.get("youtube", {}).get("channel_id")
+    if not want:
+        raise NeedSetup(f"Chủ đề '{cat['name']}' chưa kết nối kênh YouTube.")
+    yt = service(tid)
+    cid, title = channel_info(yt)
+    if cid != want:
+        raise SystemExit(f"TỪ CHỐI: token của chủ đề '{cat['name']}' đang trỏ kênh '{title}' ({cid}), "
+                         f"không phải kênh đã gắn '{cat['youtube'].get('channel_title')}'. Kết nối lại cho đúng kênh.")
+    return yt, cat, title
+
+
+def clean_tag(h: str) -> str:
+    return re.sub(r"[<>#]", "", h).strip()
+
+
+def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, lang: str) -> dict:
+    title = re.sub(r"[<>]", "", meta.get("title", "Video")).strip()[:100]
+    tags = [clean_tag(h) for h in meta.get("hashtags", []) if clean_tag(h)]
+    hashtags = " ".join("#" + t.replace(" ", "") for t in tags)
+    desc = re.sub(r"[<>]", "", meta.get("description", "")).strip()
+    if hashtags and hashtags not in desc:
+        desc = f"{desc}\n\n{hashtags}"
+    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True,
+              "embeddable": True, "license": "youtube"}
+    if publish_at:
+        # YouTube chỉ hẹn giờ được khi video đang ở chế độ riêng tư
+        status["privacyStatus"] = "private"
+        status["publishAt"] = datetime.fromisoformat(publish_at).isoformat()
+    return {"snippet": {"title": title, "description": desc[:5000], "tags": tags[:30],
+                        "categoryId": CATEGORY.get(category, category), "defaultLanguage": lang,
+                        "defaultAudioLanguage": lang},
+            "status": status}
+
+
+def upload(slug: str, privacy: str = "private", publish_at: str | None = None, category: str = "education",
+           dry_run: bool = False, force: bool = False) -> dict:
+    job = JOBS / slug
+    meta_file = job / "meta.json"
+    if not meta_file.exists():
+        raise SystemExit(f"Không thấy {meta_file}")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    video = job / meta.get("video", f"{slug}.mp4")
+    if not video.exists():
+        raise SystemExit(f"Không thấy video {video}")
+    tid = T.job_category(job)
+    cat = T.get(tid)
+    if not cat:
+        raise NeedSetup("Video chưa gắn chủ đề chính (Thư viện → gắn chủ đề) nên không biết đăng lên kênh nào.")
+    if meta.get("youtube", {}).get("id") and not force:
+        log(f"Video này đã đăng: {meta['youtube']['url']} (thêm --force để đăng lại)")
+        return meta["youtube"]
+    lang = json.loads((job / "script.json").read_text(encoding="utf-8")).get("lang", "vi") \
+        if (job / "script.json").exists() else "vi"
+    body = build_body(meta, privacy, publish_at, category, lang)
+    if dry_run:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+        log(f"(thử khô) chủ đề '{cat['name']}' -> kênh {cat.get('youtube', {}).get('channel_title') or '(chưa kết nối)'}")
+        log(f"(thử khô) sẽ đăng {video.name} ({video.stat().st_size // 1024} KB), không gửi gì lên YouTube")
+        return {}
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
+    yt, cat, ch_title = bound_service(tid)
+    log(f"Chủ đề '{cat['name']}' -> kênh YouTube: {ch_title}")
+    media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+    req = yt.videos().insert(part="snippet,status", body=body, media_body=media, notifySubscribers=False)
+    resp, tries = None, 0
+    log(f"Đang tải lên {video.name} ({video.stat().st_size // 1024} KB)...")
+    while resp is None:
+        try:
+            st, resp = req.next_chunk()
+            if st:
+                log(f"  {int(st.progress() * 100)}%")
+        except HttpError as e:
+            if e.resp.status in (500, 502, 503, 504) and tries < 5:
+                tries += 1
+                time.sleep(2 ** tries)
+                continue
+            msg = e.content.decode("utf-8", "replace")[:400] if hasattr(e, "content") else str(e)
+            if "quotaExceeded" in msg or "uploadLimitExceeded" in msg:
+                raise SystemExit("YouTube báo hết hạn mức đăng hôm nay. Thử lại ngày mai.")
+            raise SystemExit(f"YouTube từ chối: {msg}")
+    vid = resp["id"]
+    got = resp.get("status", {}).get("privacyStatus", privacy)
+    info = {"channel": ch_title, "channel_id": cat["youtube"]["channel_id"], "category": tid, "id": vid, "url": f"https://youtube.com/shorts/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit",
+            "privacy": got, "publish_at": body["status"].get("publishAt"), "uploaded": datetime.now().isoformat(timespec="seconds")}
+    meta["youtube"] = info
+    meta["status"] = f"ĐÃ TẢI LÊN YOUTUBE ({got})" + (f", hẹn giờ {info['publish_at']}" if info["publish_at"] else "")
+    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"Đã tải lên: {info['url']} (chế độ: {got})")
+    if got != privacy and not publish_at:
+        log("YouTube giữ video ở chế độ riêng tư (dự án API chưa qua kiểm duyệt). Vào YouTube Studio để công khai.")
+    return info
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Đăng video lên YouTube (API chính thức)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("auth").add_argument("category")
+    sub.add_parser("status").add_argument("category")
+    up = sub.add_parser("upload")
+    up.add_argument("slug")
+    up.add_argument("--privacy", choices=["private", "unlisted", "public"], default="private")
+    up.add_argument("--publish-at", help="hẹn giờ công khai, ISO 8601 có múi giờ, vd 2026-12-25T19:00:00+07:00")
+    up.add_argument("--category", default="education", help="education/people/howto/entertainment/science hoặc mã số")
+    up.add_argument("--dry-run", action="store_true")
+    up.add_argument("--force", action="store_true", help="đăng lại dù đã đăng")
+    a = ap.parse_args()
+    try:
+        if a.cmd == "auth":
+            try:
+                connect(a.category)
+            except (NeedSetup, SystemExit):
+                raise
+            except Exception as e:  # noqa: BLE001  (hết 5 phút chờ, bị từ chối quyền...)
+                raise NeedSetup(f"Chưa kết nối được: {e.__class__.__name__}: {str(e)[:200]}")
+        elif a.cmd == "status":
+            _, cat, title = bound_service(a.category)
+            log(f"Chủ đề '{cat['name']}' -> kênh {title}")
+        else:
+            upload(a.slug, a.privacy, a.publish_at, a.category, a.dry_run, a.force)
+    except NeedSetup as e:
+        log(f"CẦN THIẾT LẬP: {e}")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

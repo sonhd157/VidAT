@@ -1,0 +1,604 @@
+"""Giao diện cho pipeline video: chạy trên máy, mở http://127.0.0.1:7860.
+
+Chạy: venv\\Scripts\\python.exe app.py   (hoặc bấm đúp VidAT.bat)
+Chỉ nghe ở 127.0.0.1 (không mở ra mạng). Mỗi lúc chạy một việc.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
+
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+import gradio as gr  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+import topics as T  # noqa: E402
+JOBS = ROOT / "jobs"
+PY = ROOT / "venv" / "Scripts" / "python.exe"
+BRAND_FILE = ROOT / "brand.json"
+BRAND_DIR = ROOT / "brand"
+VOICES_DIR = ROOT / "voices"
+TTS_CHOICES = {"VieNeu (offline, ổn định)": "vieneu", "Tự động: Edge, lỗi thì VieNeu": "auto",
+               "Edge (online)": "edge", "Piper (offline, chất lượng thấp)": "piper"}
+STYLE_CHOICES = {"Karaoke: chữ viền, từ đang đọc đổi màu": "karaoke", "Hộp nền tối, tô nền từ đang đọc": "pill",
+                 "Chữ lớn 1-2 từ đập vào (năng động)": "bold", "Tối giản, gạch chân từ đang đọc": "minimal"}
+TRANS_CHOICES = {"Luân phiên nhiều kiểu": "mix", "Mờ dần": "fade", "Đẩy lên": "push", "Trượt ngang": "slide",
+                 "Phóng mờ": "zoom", "Chớp sáng": "flash", "Vệt sáng (light leak)": "leak"}
+ANALYSIS = ROOT / "analysis"
+
+
+def vieneu_voices() -> list[tuple[str, str]]:
+    f = VOICES_DIR / "vieneu-voices.json"
+    if not f.exists():
+        return [("Thiện Minh", "Thiện Minh")]
+    return [(v["label"], v["name"]) for v in json.loads(f.read_text(encoding="utf-8"))]
+STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
+STAGE_VI = {"script": "Kịch bản", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "compose": "Dựng",
+            "check": "Kiểm tra", "render": "Render", "meta": "Metadata", "publish": "Đăng"}
+PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
+                   "Công khai": "public"}
+CLIENT_SECRET = ROOT / "client_secret.json"
+NEW_TOPIC = "__new__"
+ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+# ---------------------------------------------------------------- helpers
+def slugify(text: str) -> str:
+    t = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
+    t = re.sub(r"[^a-z0-9]+", "-", t).strip("-")
+    return "-".join(t.split("-")[:6]) or "video"
+
+
+def unique_slug(topic: str) -> str:
+    base = slugify(topic)
+    slug, n = base, 2
+    while (JOBS / slug).exists():
+        slug, n = f"{base}-{n}", n + 1
+    return slug
+
+
+def topic_choices() -> list[tuple[str, str]]:
+    return [(T.label(t), t["id"]) for t in T.load()]
+
+
+def list_jobs(cat: str | None = None, only_cat: bool = True) -> list[tuple[str, str]]:
+    if not JOBS.exists():
+        return []
+    jobs = [d for d in JOBS.iterdir() if d.is_dir() and (d / "script.json").exists()]
+    out = []
+    for d in sorted(jobs, key=lambda d: d.stat().st_mtime, reverse=True):
+        c = T.job_category(d)
+        if only_cat and c != cat:
+            continue
+        t = T.get(c)
+        out.append((d.name + (f"   [{t['name']}]" if t else "   [chưa gắn chủ đề]"), d.name))
+    return out
+
+
+def jobs_update(cat, only_cat):
+    return gr.update(choices=list_jobs(cat, only_cat), value=None)
+
+
+def job_view(slug: str | None):
+    """(video, tiêu đề, mô tả, hashtag, ghi chú) của một job."""
+    if not slug:
+        return None, "", "", "", ""
+    job = JOBS / slug
+    video = job / f"{slug}.mp4"
+    meta = {}
+    if (job / "meta.json").exists():
+        meta = json.loads((job / "meta.json").read_text(encoding="utf-8"))
+    note = meta.get("ai_disclosure", "")
+    cat = T.get(T.job_category(job))
+    note = (f"**Chủ đề chính:** {cat['name']} · kênh đăng: "
+            f"{cat.get('youtube', {}).get('channel_title') or '(chưa kết nối)'}\n\n" if cat
+            else "**Chưa gắn chủ đề chính** (không đăng được). Chọn chủ đề ở trên rồi bấm *Gắn vào chủ đề đang chọn*.\n\n") + note
+    yt = meta.get("youtube")
+    if yt:
+        note = (f"**YouTube:** [{yt['url']}]({yt['url']}) · chế độ **{yt.get('privacy')}**"
+                + (f" · hẹn giờ {yt['publish_at']}" if yt.get("publish_at") else "")
+                + f" · [mở YouTube Studio]({yt['studio']})\n\n" + note)
+    if not video.exists():
+        note = "Chưa có video (job chưa chạy xong). " + note
+    return (str(video) if video.exists() else None, meta.get("title", ""), meta.get("description", ""),
+            " ".join(meta.get("hashtags", [])), note)
+
+
+def docker_ok() -> bool:
+    try:
+        r = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], capture_output=True, text=True,
+                           timeout=20, creationflags=NOWIN)
+        return r.returncode == 0 and r.stdout.strip() != ""
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def stream(cmd: list[str]):
+    """Chạy lệnh, trả từng dòng log (generator)."""
+    p = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace", creationflags=NOWIN)
+    for line in p.stdout:
+        yield line.rstrip("\n")
+    p.wait()
+    yield f"__EXIT__{p.returncode}"
+
+
+def piper_voices() -> list[str]:
+    return sorted(f.stem for f in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.exists() else []
+
+
+def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when) -> list[str]:
+    a = ["--lang", lang, "--scenes", str(int(scenes)), "--max-credits", str(int(max_credits)),
+         "--tts", TTS_CHOICES.get(tts, "auto")]
+    a += ["--style", STYLE_CHOICES.get(style, "karaoke"), "--transition", TRANS_CHOICES.get(transition, "mix")]
+    if yt_auto:
+        a += ["--upload", "youtube", *yt_args(yt_privacy, yt_when)]
+    if piper_voice:
+        a += ["--piper-voice", piper_voice]
+    if vieneu_voice:
+        a += ["--vieneu-voice", vieneu_voice]
+    if flow_video:
+        a.append("--flow")
+    if not images:
+        a.append("--no-images")
+    if not images and not flow_video:
+        a.append("--no-flow")
+    return a
+
+
+def yt_args(privacy, when) -> list[str]:
+    a = ["--privacy", PRIVACY_CHOICES.get(privacy, "private")]
+    when = (when or "").strip()
+    if when:
+        a += ["--publish-at", when]
+    return a
+
+
+def yt_publish(slug, privacy, when):
+    if not slug:
+        yield "Chọn một video trong danh sách.", "", *job_view(None)
+        return
+    out = []
+    for line in stream([str(PY), "-u", "youtube_upload.py", "upload", slug, *yt_args(privacy, when)]):
+        if line.startswith("__EXIT__"):
+            ok = line == "__EXIT__0" and "Đã tải lên" in "\n".join(out)
+            st = "✅ Đã đăng lên YouTube" if ok else ("⚠ " + next((l.split("CẦN THIẾT LẬP:")[1] for l in out if "CẦN THIẾT LẬP:" in l), "") if "CẦN THIẾT LẬP" in "\n".join(out)
+                                                    else "❌ Chưa đăng được, xem log")
+            yield "\n".join(out), st, *job_view(slug)
+            return
+        out.append(line)
+        yield "\n".join(out), "⏳ Đang đăng YouTube…", gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
+
+
+def yt_save_secret(path):
+    if not path:
+        return yt_state()
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return "⛔ File không phải JSON hợp lệ."
+    if "installed" not in d:
+        return "⛔ Cần OAuth client loại **Desktop app** (file JSON có khóa \"installed\")."
+    shutil.copy(path, CLIENT_SECRET)
+    return "✅ Đã lưu client_secret.json. Chọn chủ đề rồi bấm **Kết nối kênh YouTube**."
+
+
+def yt_connect(tid):
+    if not CLIENT_SECRET.exists():
+        yield "⛔ Chưa có client_secret.json (xem hướng dẫn ở trên)."
+        return
+    if not T.get(tid):
+        yield "⛔ Lưu chủ đề trước rồi mới kết nối kênh."
+        return
+    out = []
+    yield ("⏳ Trình duyệt sẽ mở trang Google: chọn **đúng tài khoản/kênh** cho chủ đề này, cho phép quyền đăng video. "
+           "Chờ tối đa 5 phút…")
+    for line in stream([str(PY), "-u", "youtube_upload.py", "auth", tid]):
+        if line.startswith("__EXIT__"):
+            text = "\n".join(out)
+            yield ("✅ " if "Đã kết nối kênh" in text else "⛔ ") + text[-600:]
+            return
+        out.append(line)
+
+
+def yt_state(tid):
+    if not CLIENT_SECRET.exists():
+        return "⚠ Chưa có client_secret.json."
+    t = T.get(tid)
+    if not t:
+        return "Chọn một chủ đề."
+    if not t.get("youtube"):
+        return f"⚠ Chủ đề '{t['name']}' chưa kết nối kênh YouTube."
+    r = subprocess.run([str(PY), "youtube_upload.py", "status", tid], cwd=ROOT, env=ENV, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", creationflags=NOWIN, timeout=60)
+    return ("✅ " if r.returncode == 0 else "⚠ ") + (r.stdout.strip().splitlines() or ["?"])[-1]
+
+
+# ---------------------------------------------------------------- chủ đề chính
+def topic_form(tid):
+    t = T.get(tid)
+    if not t:
+        return "", "", "", None, "Nhập thông tin chủ đề mới rồi bấm **Lưu chủ đề**."
+    logo = t.get("logo") if t.get("logo") and Path(t["logo"]).exists() else None
+    yt = t.get("youtube")
+    st = f"Kênh YouTube: **{yt['channel_title']}**" if yt else "Chưa kết nối kênh YouTube."
+    n = len(list_jobs(tid))
+    return t["name"], t.get("desc", ""), t.get("channel", ""), logo, f"{st} · {n} video"
+
+
+def topic_save(tid, name, desc, channel, logo):
+    try:
+        t = T.upsert(name, desc, channel, logo, None if tid in (None, NEW_TOPIC) else tid)
+    except ValueError as e:
+        return gr.update(), gr.update(), f"⛔ {e}"
+    ch = [("➕ Thêm chủ đề mới", NEW_TOPIC), *topic_choices()]
+    return (gr.update(choices=ch, value=t["id"]), gr.update(choices=topic_choices(), value=t["id"]),
+            f"✅ Đã lưu chủ đề **{t['name']}** (id `{t['id']}`).")
+
+
+def topic_delete(tid, sure):
+    t = T.get(tid)
+    if not t:
+        return gr.update(), gr.update(), "Chọn chủ đề cần xóa."
+    if not sure:
+        return gr.update(), gr.update(), "⚠ Tích *Tôi chắc chắn muốn xóa* trước. Video đã làm vẫn giữ nguyên."
+    T.remove(tid)
+    ch = [("➕ Thêm chủ đề mới", NEW_TOPIC), *topic_choices()]
+    first = topic_choices()[0][1] if topic_choices() else None
+    return (gr.update(choices=ch, value=NEW_TOPIC), gr.update(choices=topic_choices(), value=first),
+            f"Đã xóa chủ đề **{t['name']}** và kết nối YouTube của nó. Video thuộc chủ đề này sẽ không đăng được "
+            "cho tới khi gắn chủ đề khác.")
+
+
+def assign_job(slug, cat, only_cat):
+    if not slug or not T.get(cat):
+        return "Chọn video và chủ đề chính.", gr.update(), *job_view(slug)
+    try:
+        T.set_job_category(JOBS / slug, cat)
+    except ValueError as e:
+        return f"⛔ {e}", gr.update(), *job_view(slug)
+    return (f"✅ Đã gắn vào chủ đề **{T.get(cat)['name']}**.", gr.update(choices=list_jobs(cat, only_cat), value=slug),
+            *job_view(slug))
+
+
+def run_pipeline(cmd: list[str], slug: str):
+    log: list[str] = []
+    stage = ""
+    if not docker_ok():
+        yield ("Docker Desktop chưa chạy. Mở Docker Desktop, đợi nó sẵn sàng rồi bấm lại.",
+               "⛔ Cần Docker", *job_view(None))
+        return
+    for line in stream(cmd):
+        if line.startswith("__EXIT__"):
+            code = int(line[8:])
+            status = "✅ Xong" if code == 0 else f"❌ Lỗi (mã {code}), xem log"
+            if code == 0 and "[flow]" in "\n".join(log) and "Chưa có profile" in "\n".join(log):
+                status = "⚠ Cần đăng nhập Flow (tab Cài đặt)"
+            yield ("\n".join(log), status, *job_view(slug))
+            return
+        log.append(line)
+        m = re.search(r"== (\w+)$", line)
+        if m and m.group(1) in STAGE_VI:
+            stage = STAGE_VI[m.group(1)]
+        if "FlowNeedsUser" in line or "Chưa có profile Flow" in line or "CAPTCHA" in line:
+            stage = "⚠ Flow cần bạn xử lý (tab Cài đặt)"
+        yield ("\n".join(log[-400:]), f"⏳ {stage}…" if stage else "⏳ Đang chạy…", None, "", "", "", "")
+
+
+# ---------------------------------------------------------------- actions
+def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when):
+    topic = (topic or "").strip()
+    if not T.get(cat):
+        yield ("Chọn chủ đề chính trước (tạo ở tab Chủ đề chính).", "⛔ Chưa chọn chủ đề chính", *job_view(None))
+        return
+    if len(topic) < 4:
+        yield ("Nhập chủ đề video trước.", "", *job_view(None))
+        return
+    slug = unique_slug(topic)
+    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when)]
+    yield from run_pipeline(cmd, slug)
+
+
+def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when):
+    if not slug:
+        yield ("Chọn một video trong danh sách.", "", *job_view(None))
+        return
+    stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
+    cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
+           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when)]
+    yield from run_pipeline(cmd, slug)
+
+
+def load_brand_ui():
+    b = json.loads(BRAND_FILE.read_text(encoding="utf-8")) if BRAND_FILE.exists() else {}
+    logo = b.get("logo") or None
+    return b.get("channel", ""), (logo if logo and Path(logo).exists() else None)
+
+
+def save_brand(channel, logo_path):
+    data = {"channel": (channel or "").strip(), "logo": ""}
+    if logo_path:
+        BRAND_DIR.mkdir(exist_ok=True)
+        src = Path(logo_path)
+        dest = BRAND_DIR / f"logo{src.suffix.lower()}"
+        if src.resolve() != dest.resolve():
+            for old in BRAND_DIR.glob("logo.*"):
+                old.unlink()
+            shutil.copy(src, dest)
+        data["logo"] = str(dest)
+    BRAND_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    msg = "Đã lưu. Video mới sẽ có logo." if (data["channel"] or data["logo"]) else "Đã lưu: không dùng logo."
+    return msg + " Video cũ: chọn trong Thư viện, chạy lại từ bước 'Dựng'."
+
+
+def flow_login():
+    subprocess.Popen([str(PY), "flow_client.py", "login"], cwd=ROOT, env=ENV, creationflags=NOWIN)
+    return ("Đã mở Chrome riêng ở trang Flow. Đăng nhập Google, vào được Flow thì ĐÓNG cửa sổ Chrome, "
+            "rồi bấm 'Kiểm tra Flow'.")
+
+
+def flow_check():
+    out = []
+    for line in stream([str(PY), "-u", "flow_client.py", "check"]):
+        if not line.startswith("__EXIT__"):
+            out.append(line)
+    text = "\n".join(out[-6:])
+    if "đã đăng nhập: True" in text:
+        return "✅ Flow đã đăng nhập, sẵn sàng.\n" + text
+    if "already in use" in text or "existing browser session" in text:
+        return "⚠ Cửa sổ Chrome của Flow vẫn đang mở. Đóng nó rồi kiểm tra lại."
+    return "⚠ Chưa dùng được Flow. Bấm 'Đăng nhập Flow'.\n" + text[-600:]
+
+
+def env_status():
+    d = "✅ Docker đang chạy" if docker_ok() else "⛔ Docker chưa chạy (mở Docker Desktop)"
+    c = "✅ Có Claude Code CLI" if shutil.which("claude") else "⛔ Không thấy lệnh `claude`"
+    f = "✅ Có profile Flow" if (ROOT / ".flow-profile").exists() else "⚠ Chưa đăng nhập Flow"
+    return f"{d}\n{c}\n{f}"
+
+
+# ---------------------------------------------------------------- phân tích
+def list_analyses(cat: str | None = None) -> list[str]:
+    if not ANALYSIS.exists():
+        return []
+    out = []
+    for d in ANALYSIS.iterdir():
+        if not (d / "report.md").exists():
+            continue
+        c = json.loads((d / "data.json").read_text(encoding="utf-8")).get("category", {}).get("id") \
+            if (d / "data.json").exists() else None
+        if c in (cat, None):  # của chủ đề đang chọn, hoặc báo cáo cũ chưa gắn chủ đề
+            out.append(d.name)
+    return sorted(out, reverse=True)
+
+
+def open_analysis(name):
+    if not name or not (ANALYSIS / name / "report.md").exists():
+        return "Chọn một báo cáo.", "", gr.update(choices=[], value=None)
+    d = ANALYSIS / name
+    ideas = json.loads((d / "analysis.json").read_text(encoding="utf-8")).get("ideas", [])
+    topics = [i.get("topic", "") for i in ideas if i.get("topic")]
+    return (f"📄 `{d / 'report.md'}`", (d / "report.md").read_text(encoding="utf-8"),
+            gr.update(choices=topics, value=topics[0] if topics else None))
+
+
+def run_analysis(cat, url, n_ideas, lang):
+    url = (url or "").strip()
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước (ý tưởng sẽ bám theo chủ đề đó).", "", gr.update(), gr.update()
+        return
+    if not re.match(r"^(https?://)?[\w.-]+\.[a-z]{2,}", url, re.I):
+        yield "Dán link kênh YouTube/TikTok hoặc website.", "", gr.update(), gr.update()
+        return
+    out = []
+    for line in stream([str(PY), "-u", "analyzer.py", url, "--ideas", str(int(n_ideas)), "--lang", lang, "--category", cat]):
+        if line.startswith("__EXIT__"):
+            m = re.search(r"Báo cáo: (.+?report\.md)", "\n".join(out))
+            if line != "__EXIT__0" or not m:
+                yield "❌ " + "\n".join(out[-4:]), "", gr.update(), gr.update(choices=list_analyses(cat))
+                return
+            name = Path(m.group(1)).parent.name
+            st, rep_md, ideas = open_analysis(name)
+            yield "✅ Xong. " + st, rep_md, ideas, gr.update(choices=list_analyses(cat), value=name)
+            return
+        out.append(line)
+        yield "⏳ " + line, "", gr.update(), gr.update()
+
+
+YT_HELP = """### Kênh YouTube của chủ đề
+Mỗi chủ đề nối với **một kênh YouTube riêng**; video chỉ được đăng lên kênh của đúng chủ đề nó thuộc về (tool kiểm tra ID
+kênh trước khi đăng). Đăng qua **YouTube Data API chính thức** (miễn phí). Thiết lập một lần cho cả app:
+1. Vào [Google Cloud Console](https://console.cloud.google.com/), tạo dự án, bật **YouTube Data API v3**.
+2. **Google Auth Platform**: tạo màn hình đồng ý (External), thêm Gmail của bạn vào **Test users**.
+3. **Clients → Create client → Desktop app**, tải file JSON về rồi kéo vào ô bên dưới.
+4. Chọn chủ đề, bấm **Kết nối kênh YouTube**, chọn đúng tài khoản/kênh (kênh thương hiệu cũng được), cho phép.
+
+Dự án chưa qua kiểm duyệt của Google thì video đăng qua API **bị giữ ở chế độ riêng tư**: vào YouTube Studio để công
+khai. Ứng dụng ở trạng thái *Testing* thì phải kết nối lại sau 7 ngày. Mỗi video được khai báo nội dung AI tự động."""
+
+
+# ---------------------------------------------------------------- UI
+CSS = "#log textarea { font-family: Consolas, monospace; font-size: 12px; }"
+
+with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
+    gr.Markdown("## VidAT: tạo video ngắn tự động\nChủ đề → kịch bản (Claude) → giọng đọc → ảnh/clip Google Flow → MP4 9:16. "
+                "Chỉ đăng YouTube khi bạn bật (mặc định **riêng tư** để duyệt); TikTok đăng tay.")
+    _tc = topic_choices()
+    cat_sel = gr.Dropdown(_tc, value=_tc[0][1] if _tc else None, label="Chủ đề chính (phân tích, tạo video, đăng đều theo chủ đề này)",
+                          info="Quản lý ở tab Chủ đề chính")
+    with gr.Accordion("Tùy chọn", open=False):
+        with gr.Row():
+            lang = gr.Radio(["vi", "en"], value="vi", label="Ngôn ngữ")
+            scenes = gr.Slider(3, 8, value=5, step=1, label="Số cảnh")
+            max_credits = gr.Number(value=30, label="Tối đa credit Flow mỗi ảnh/clip", precision=0)
+        with gr.Row():
+            images = gr.Checkbox(value=True, label="Ảnh minh họa bằng Flow (0 credit)")
+            flow_video = gr.Checkbox(value=False, label="Clip video Flow cho cảnh mở đầu (~24 credit)")
+        with gr.Row():
+            tts = gr.Radio(list(TTS_CHOICES), value="VieNeu (offline, ổn định)", label="Giọng đọc")
+            vieneu_voice = gr.Dropdown(vieneu_voices(), value="Thiện Minh", label="Giọng VieNeu")
+            pv = piper_voices()
+            piper_voice = gr.Dropdown(pv, value=("vi_VN-vais1000-medium" if "vi_VN-vais1000-medium" in pv else
+                                                 (pv[0] if pv else None)), label="Giọng Piper (tiếng Việt)", visible=False)
+            tts.change(lambda c: gr.update(visible=TTS_CHOICES.get(c) == "piper"), tts, piper_voice)
+        with gr.Row():
+            yt_auto = gr.Checkbox(value=False, label="Tự đăng YouTube khi xong")
+            yt_privacy = gr.Dropdown(list(PRIVACY_CHOICES), value=list(PRIVACY_CHOICES)[0], label="Chế độ YouTube")
+            yt_when = gr.Textbox(label="Hẹn giờ công khai (tùy chọn)", placeholder="2026-12-25T19:00:00+07:00")
+        with gr.Row():
+            style = gr.Dropdown(list(STYLE_CHOICES), value=list(STYLE_CHOICES)[0], label="Phong cách phụ đề")
+            transition = gr.Dropdown(list(TRANS_CHOICES), value=list(TRANS_CHOICES)[0], label="Chuyển cảnh")
+
+    with gr.Tabs() as tabs:
+        with gr.Tab("Tạo video", id="create"):
+            with gr.Row():
+                topic = gr.Textbox(label="Chủ đề video", placeholder="Ví dụ: Vì sao nên uống đủ nước mỗi ngày",
+                                   scale=4)
+                go = gr.Button("Tạo video", variant="primary", scale=1)
+            status = gr.Markdown()
+            with gr.Row():
+                with gr.Column(scale=3):
+                    log = gr.Textbox(label="Tiến trình", lines=22, max_lines=22, autoscroll=True, elem_id="log")
+                with gr.Column(scale=2):
+                    video = gr.Video(label="Video", height=560)
+            title = gr.Textbox(label="Tiêu đề", buttons=["copy"])
+            desc = gr.Textbox(label="Mô tả", lines=4, buttons=["copy"])
+            tags = gr.Textbox(label="Hashtag", buttons=["copy"])
+            note = gr.Markdown()
+            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when],
+                     [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
+
+        with gr.Tab("Thư viện"):
+            with gr.Row():
+                jobs = gr.Dropdown(choices=list_jobs(_tc[0][1] if _tc else None), label="Video đã làm", scale=4)
+                open_btn = gr.Button("Mở", variant="primary", scale=1)
+                refresh = gr.Button("Làm mới", scale=1)
+            with gr.Row():
+                only_cat = gr.Checkbox(value=True, label="Chỉ video của chủ đề đang chọn (bỏ tích để thấy cả video chưa gắn chủ đề)")
+                assign_btn = gr.Button("Gắn video này vào chủ đề đang chọn", scale=1)
+            with gr.Row():
+                with gr.Column(scale=2):
+                    l_video = gr.Video(label="Video", height=560)
+                with gr.Column(scale=3):
+                    l_title = gr.Textbox(label="Tiêu đề", buttons=["copy"])
+                    l_desc = gr.Textbox(label="Mô tả", lines=5, buttons=["copy"])
+                    l_tags = gr.Textbox(label="Hashtag", buttons=["copy"])
+                    l_note = gr.Markdown()
+                    with gr.Row():
+                        yt_btn = gr.Button("Đăng lên kênh YouTube của chủ đề", variant="primary")
+                    with gr.Row():
+                        from_stage = gr.Dropdown(list(STAGE_VI.values()), value="Dựng", label="Chạy lại từ bước")
+                        redo = gr.Button("Chạy lại", variant="secondary")
+                    gr.Markdown("*Đổi giọng → chạy lại từ **Giọng đọc**. Đổi logo → chạy lại từ **Dựng** (không tốn credit). Muốn tạo lại ảnh một cảnh: xóa "
+                                "`jobs/<tên>/img/scene-N.jpg` rồi chạy lại từ **Ảnh/clip Flow**.*")
+            l_status = gr.Markdown()
+            l_log = gr.Textbox(label="Tiến trình", lines=12, max_lines=12, autoscroll=True, elem_id="log")
+            refresh.click(jobs_update, [cat_sel, only_cat], jobs)
+            only_cat.change(jobs_update, [cat_sel, only_cat], jobs)
+            assign_btn.click(assign_job, [jobs, cat_sel, only_cat], [l_status, jobs, l_video, l_title, l_desc, l_tags, l_note])
+            yt_btn.click(yt_publish, [jobs, yt_privacy, yt_when], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
+                         concurrency_id="youtube")
+            jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
+            open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
+            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when],
+                       [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
+
+        with gr.Tab("Phân tích", id="analyze"):
+            gr.Markdown("Dán link **kênh YouTube** (vd `https://www.youtube.com/@tenkenh`), **kênh TikTok** "
+                        "(`https://www.tiktok.com/@tenkenh`) hoặc **website**. Tool đọc dữ liệu công khai (tiêu đề, lượt xem), "
+                        "Claude phân tích và gợi ý chủ đề cho kênh của bạn. Chỉ lấy cảm hứng, không sao chép.")
+            with gr.Row():
+                a_url = gr.Textbox(label="Link kênh hoặc website", scale=4)
+                a_n = gr.Slider(5, 20, value=10, step=1, label="Số ý tưởng", scale=1)
+                a_go = gr.Button("Phân tích", variant="primary", scale=1)
+            with gr.Row():
+                a_old = gr.Dropdown(choices=list_analyses(_tc[0][1] if _tc else None), label="Báo cáo đã có", scale=4)
+                a_open = gr.Button("Mở", scale=1)
+            a_status = gr.Markdown()
+            with gr.Row():
+                a_idea = gr.Dropdown(choices=[], label="Ý tưởng", scale=4)
+                a_use = gr.Button("Dùng làm chủ đề video", variant="primary", scale=1)
+            a_report = gr.Markdown()
+            a_go.click(run_analysis, [cat_sel, a_url, a_n, lang], [a_status, a_report, a_idea, a_old], concurrency_id="analyze")
+            a_open.click(open_analysis, a_old, [a_status, a_report, a_idea])
+            a_use.click(lambda t: (t, gr.Tabs(selected="create")), a_idea, [topic, tabs])
+
+        with gr.Tab("Chủ đề chính", id="topics"):
+            gr.Markdown("Mỗi **chủ đề chính** là một kênh: mô tả định hướng (Claude bám theo khi viết kịch bản và gợi ý ý "
+                        "tưởng), tên kênh + logo hiện trong video, và một **kênh YouTube riêng** để đăng.")
+            with gr.Row():
+                t_sel = gr.Dropdown([("➕ Thêm chủ đề mới", NEW_TOPIC), *_tc], value=NEW_TOPIC, label="Chủ đề", scale=3)
+            with gr.Row():
+                with gr.Column(scale=3):
+                    t_name = gr.Textbox(label="Tên chủ đề", placeholder="Ví dụ: Sức khỏe mỗi ngày")
+                    t_desc = gr.Textbox(label="Định hướng kênh (ngách, khán giả, giọng điệu)", lines=3,
+                                        placeholder="Mẹo sức khỏe dễ áp dụng cho dân văn phòng 22-40 tuổi; giọng gần gũi, có căn cứ.")
+                    t_channel = gr.Textbox(label="Tên kênh hiển thị trong video (logo chữ nếu không có ảnh)")
+                with gr.Column(scale=2):
+                    t_logo = gr.Image(label="Logo của chủ đề (vuông)", type="filepath", height=200)
+            with gr.Row():
+                t_save = gr.Button("Lưu chủ đề", variant="primary")
+                t_sure = gr.Checkbox(value=False, label="Tôi chắc chắn muốn xóa")
+                t_del = gr.Button("Xóa chủ đề", variant="stop")
+            t_msg = gr.Markdown()
+            gr.Markdown(YT_HELP)
+            yt_secret = gr.File(label="client_secret.json (OAuth client loại Desktop app, dùng chung mọi kênh)",
+                                file_types=[".json"], type="filepath", height=90)
+            with gr.Row():
+                yt_conn = gr.Button("Kết nối kênh YouTube cho chủ đề này")
+                yt_chk = gr.Button("Kiểm tra kênh")
+            yt_msg = gr.Markdown()
+            t_sel.change(topic_form, t_sel, [t_name, t_desc, t_channel, t_logo, t_msg])
+            t_save.click(topic_save, [t_sel, t_name, t_desc, t_channel, t_logo], [t_sel, cat_sel, t_msg])
+            t_del.click(topic_delete, [t_sel, t_sure], [t_sel, cat_sel, t_msg])
+            yt_secret.upload(yt_save_secret, yt_secret, yt_msg)
+            yt_conn.click(yt_connect, t_sel, yt_msg, concurrency_id="youtube").then(
+                lambda v: (gr.update(choices=[("➕ Thêm chủ đề mới", NEW_TOPIC), *topic_choices()], value=v),
+                           gr.update(choices=topic_choices())), t_sel, [t_sel, cat_sel])
+            yt_chk.click(yt_state, t_sel, yt_msg)
+
+        with gr.Tab("Cài đặt"):
+            gr.Markdown("### Logo mặc định\nDùng khi chủ đề chính chưa có tên kênh/logo riêng. Logo nằm góc dưới-phải "
+                        "(cắt tròn, nên dùng ảnh vuông). Video có ảnh AI sẽ tự có nhãn \"Hình ảnh minh họa tạo bằng AI\".")
+            with gr.Row():
+                channel = gr.Textbox(label="Tên kênh")
+                logo = gr.Image(label="Logo (PNG/JPG vuông)", type="filepath", height=200)
+            save = gr.Button("Lưu logo")
+            brand_msg = gr.Markdown()
+            save.click(save_brand, [channel, logo], brand_msg)
+
+            gr.Markdown("### Google Flow\nĐăng nhập một lần trong Chrome riêng của tool (không đụng Chrome của bạn).")
+            with gr.Row():
+                login_btn = gr.Button("Đăng nhập Flow")
+                check_btn = gr.Button("Kiểm tra Flow")
+            flow_msg = gr.Markdown()
+            login_btn.click(flow_login, None, flow_msg)
+            check_btn.click(flow_check, None, flow_msg, concurrency_id="pipeline")
+
+            gr.Markdown("### Môi trường")
+            env_btn = gr.Button("Kiểm tra môi trường")
+            env_msg = gr.Markdown()
+            env_btn.click(env_status, None, env_msg)
+
+    cat_sel.change(jobs_update, [cat_sel, only_cat], jobs)
+    cat_sel.change(lambda c: gr.update(choices=list_analyses(c), value=None), cat_sel, a_old)
+    demo.load(lambda: gr.update(choices=topic_choices()), None, cat_sel)
+    demo.load(load_brand_ui, None, [channel, logo])
+    demo.load(env_status, None, env_msg)
+
+
+if __name__ == "__main__":
+    JOBS.mkdir(exist_ok=True)
+    demo.queue(default_concurrency_limit=1).launch(
+        server_name="127.0.0.1", server_port=int(os.environ.get("VIDAT_PORT", "7860")),
+        inbrowser="--no-browser" not in sys.argv, allowed_paths=[str(JOBS), str(BRAND_DIR), str(ANALYSIS), str(T.ASSETS)], css=CSS,
+        show_error=True)

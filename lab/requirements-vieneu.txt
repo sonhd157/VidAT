@@ -1,0 +1,2 @@
+vieneu==3.8.7
+tokenizers>=0.20,<1.0  # tokenizers 1.0 bo Tokenizer.encode, VieNeu 3.8.7 loi

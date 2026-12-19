@@ -1,0 +1,8 @@
+edge-tts==7.4.2
+kokoro-onnx==0.4.7
+playwright==1.66.1
+gradio==6.34.0
+piper-tts==1.9.2
+yt-dlp==2026.12.12
+google-api-python-client==2.204.1
+google-auth-oauthlib==1.6.0

@@ -1,0 +1,11 @@
+{
+  "name": "short1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes hyperframes@0.10.50 preview",
+    "check": "npx --yes hyperframes@0.10.50 check",
+    "render": "npx --yes hyperframes@0.10.50 render",
+    "share": "npx --yes hyperframes@0.10.50 share"
+  }
+}
