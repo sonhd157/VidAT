@@ -165,6 +165,15 @@ def advice(tid: str, snap: dict, prog: list[dict]) -> list[str]:
         m, slug, pct = best[0]
         tips.append(f"Video kéo giờ xem nhất: {slug} ({m / 60:.0f} giờ, xem TB {pct}%). Làm 'phần 2' hoặc series từ video "
                     "này (tab Tối ưu có sẵn đề xuất).")
+    import audit
+
+    a = audit.load(tid)
+    near = any(t["subs_pct"] >= 60 for t in prog)
+    if near and (not a or (date.today() - date.fromisoformat(a["date"][:10])).days > 30):
+        tips.append("Kênh đang tiến gần ngưỡng: chạy **Kiểm tra rập khuôn** (bên dưới) trước khi nộp đơn; YouTube từ chối "
+                    "kênh có video cùng một khuôn.")
+    elif a.get("risk") == "cao":
+        tips.append("Lần kiểm tra rập khuôn gần nhất báo rủi ro CAO: sửa các khuôn lặp trước khi nộp đơn.")
     if len(history(tid)) >= 2:
         h = history(tid)
         if h[-1]["videos"] - h[0]["videos"] < 2 and (date.fromisoformat(h[-1]["date"]) - date.fromisoformat(h[0]["date"])).days >= 30:

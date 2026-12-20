@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CFG = ROOT / "storage.json"
-SUBDIRS = ("jobs", "analysis")  # dữ liệu được chuyển khi đổi thư mục; "tmp" chỉ là file tạm
+SUBDIRS = ("jobs", "analysis", "library")  # dữ liệu được chuyển khi đổi thư mục; "tmp" chỉ là file tạm
 
 
 class StorageMissing(RuntimeError):
@@ -42,6 +42,7 @@ def data_root() -> Path:
 DATA = data_root()
 JOBS = DATA / "jobs"
 ANALYSIS = DATA / "analysis"
+LIBRARY = DATA / "library"  # ảnh/clip Flow đã duyệt của từng kênh, dùng lại (library.py); không bị dọn tự động
 TMP = DATA / "tmp" if configured() else None  # chỉ đổi thư mục tạm khi đã đặt thư mục riêng
 
 

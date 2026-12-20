@@ -1395,6 +1395,51 @@ def money_update(cat):
     return growth.report_md(cat)
 
 
+def audit_view(cat):
+    import audit
+
+    return audit.report_md(cat) if T.get(cat) else "Chọn chủ đề chính."
+
+
+def audit_run(cat):
+    import audit
+
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước."
+        return
+    yield "⏳ So các video gần nhất của kênh, Claude đánh giá (1-2 phút)…"
+    try:
+        audit.run(cat, log=lambda m: None)
+    except BaseException as e:  # noqa: BLE001
+        yield f"⛔ {e}"
+        return
+    yield audit.report_md(cat)
+
+
+def lib_view(tid):
+    import library
+
+    if not tid or tid == NEW_TOPIC or not T.get(tid):
+        return "Chọn chủ đề.", [], True
+    return library.report_md(tid), library.gallery(tid), (T.get(tid) or {}).get("library") is not False
+
+
+def lib_toggle(tid, on):
+    if not T.get(tid):
+        return "Chọn chủ đề trước."
+    T.update_fields(tid, library=bool(on))
+    return "✅ Bật dùng lại ảnh/clip từ thư viện kênh." if on else "Đã tắt: mọi cảnh sẽ tạo mới bằng Flow."
+
+
+def lib_backfill(tid):
+    import library
+
+    if not T.get(tid):
+        return "Chọn chủ đề trước.", []
+    n = library.backfill(tid, log=lambda m: None)
+    return f"Nạp thêm {n} ảnh/clip.\n\n" + library.report_md(tid), library.gallery(tid)
+
+
 def links_view(cat):
     import links
 
@@ -1500,6 +1545,23 @@ def fb_save(tid, page_id, token):
         return f"✅ Đã gắn Page **{name}** cho chủ đề này (token lưu cục bộ, không lên git).", gr.update(value="")
     except BaseException as e:  # noqa: BLE001
         return f"❌ {e}", gr.update()
+
+
+def fb_auto_get(tid):
+    import facebook_upload as FB
+
+    return bool(FB.load_cfg(tid).get("auto")) if tid and tid != NEW_TOPIC else False
+
+
+def fb_auto_set(tid, on):
+    import facebook_upload as FB
+
+    try:
+        FB.set_auto(tid, on)
+    except BaseException as e:  # noqa: BLE001
+        return f"❌ {e}"
+    return ("✅ Shorts đã duyệt sẽ tự lên Page thành **Reels nháp** (có nhãn AI) sau khi render bản cuối." if on
+            else "Đã tắt tự đăng Reels.")
 
 
 def fb_post(slug):
@@ -1943,6 +2005,15 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             m_md = gr.Markdown()
             m_up.click(money_update, cat_sel, m_md, concurrency_id="youtube")
             cat_sel.change(money_view, cat_sel, m_md)
+            with gr.Accordion("Kiểm tra rập khuôn (nên chạy trước khi xin bật kiếm tiền, và mỗi tháng)", open=False):
+                gr.Markdown("YouTube không cho kiếm tiền kênh có video **cùng một khuôn**, chỉ khác nhau qua loa (chính sách "
+                            "inauthentic content). Tool so các video gần nhất: câu mở/kết, cụm từ lặp, tiêu đề, thumbnail, độ dài, "
+                            "ảnh dùng lại; Claude chỉ ra khuôn đáng lo và cách đổi. Quy tắc tránh lặp tự đưa vào bước viết kịch "
+                            "bản trong 60 ngày. Không thay được việc YouTube xét duyệt thật.")
+                a_go = gr.Button("Kiểm tra kênh")
+                a_md = gr.Markdown()
+                a_go.click(audit_run, cat_sel, a_md, concurrency_id="analyze")
+                cat_sel.change(audit_view, cat_sel, a_md)
             with gr.Accordion("Link tiếp thị liên kết: lượt bấm theo video, sản phẩm, vị trí", open=False):
                 gr.Markdown("Khi website của kênh có công cụ link rút gọn (docs/website-mcp.md), mỗi video tự có link riêng cho "
                             "mô tả, bình luận ghim và bài viết, nên biết vị trí và sản phẩm nào được bấm. Chỉ dùng link của bạn, "
@@ -2126,7 +2197,20 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 with gr.Row():
                     fb_sv = gr.Button("Lưu & kiểm tra")
                     fb_ck = gr.Button("Kiểm tra Page")
+                fb_auto = gr.Checkbox(label="Tự đăng Shorts lên Page thành Reels NHÁP sau khi duyệt",
+                                      info="có nhãn AI (is_ai_generated); Reels 3-90 giây; Meta giới hạn 30 Reels/24 giờ/Page")
                 fb_msg = gr.Markdown()
+            with gr.Accordion("Thư viện ảnh/clip của kênh: dùng lại thay vì tạo mới bằng Flow", open=False):
+                gr.Markdown("Khi bạn **duyệt** video, ảnh/clip Flow của các cảnh đạt QA được lưu vào thư viện riêng của kênh (thư "
+                            "mục dữ liệu `library/`, không bị dọn). Video sau, trước khi gọi Flow, Claude chọn ảnh có sẵn **thật sự "
+                            "khớp** cảnh (người, bối cảnh, hành động); ảnh dùng lại được cắt khung khác đi và vẫn qua QA. Giới hạn: "
+                            "mỗi mục tối đa 3 video, nghỉ 14 ngày giữa hai lần, tối đa 35% số cảnh mỗi video. Ảnh Flow không tốn "
+                            "credit nhưng có giới hạn lượt/ngày; clip dùng lại thì tiết kiệm credit.")
+                with gr.Row():
+                    lib_on = gr.Checkbox(label="Dùng lại ảnh/clip từ thư viện", value=True)
+                    lib_fill = gr.Button("Nạp từ video đã duyệt")
+                lib_md = gr.Markdown()
+                lib_gal = gr.Gallery(label="Ảnh trong thư viện (dùng nhiều nhất trước)", columns=6, height=260)
             with gr.Accordion("Website riêng (MCP): gửi bài viết dạng nháp", open=False):
                 gr.Markdown("Website của bạn cung cấp MCP server theo đặc tả `docs/website-mcp.md`. Kênh này chỉ đăng vào đúng "
                             "website và chuyên mục khai báo ở đây; bài luôn là **nháp**. Token lưu ở topics/<id>/website.json, "
@@ -2150,6 +2234,11 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             bp_auto.input(bp_auto_set, [t_sel, bp_auto], w_msg)
             fb_sv.click(fb_save, [t_sel, fb_pid, fb_tok], [fb_msg, fb_tok])
             fb_ck.click(fb_state, t_sel, fb_msg)
+            t_sel.change(fb_auto_get, t_sel, fb_auto)
+            t_sel.change(lib_view, t_sel, [lib_md, lib_gal, lib_on])
+            lib_on.input(lib_toggle, [t_sel, lib_on], lib_md)
+            lib_fill.click(lib_backfill, t_sel, [lib_md, lib_gal])
+            fb_auto.input(fb_auto_set, [t_sel, fb_auto], fb_msg)
 
         with gr.Tab("Cài đặt"):
             gr.Markdown("### Logo mặc định\nDùng khi chủ đề chính chưa có tên kênh/logo riêng. Logo nằm góc dưới-phải "

@@ -283,6 +283,28 @@ chiếm khung giờ của video dài. Bỏ trống thì Shorts dùng chung lịc
 .\venv\Scripts\python.exe batch.py --from-plan --category <id> --max 2
 ```
 
+## Kiểm tra rập khuôn (`audit.py`, tab Kiếm tiền)
+YouTube không cho kiếm tiền kênh có video **cùng một khuôn**, chỉ khác nhau qua loa ("inauthentic content"). Kênh làm
+bằng AI dễ rơi vào đây nhất. Bấm **Kiểm tra kênh** (cần ít nhất 3 video có kịch bản): tool so 10-20 video gần nhất (câu mở
+đầu/câu kết giống nhau, cụm 5 từ lặp ở nhiều video, tiêu đề cùng khuôn, thumbnail bố cục gần như nhau, độ dài đều tăm
+tắp, tỉ lệ ảnh dùng lại), rồi Claude chỉ ra khuôn đáng lo kèm bằng chứng, cách đổi, điều nên giữ (giọng, logo, lời chào
+ngắn là dấu ấn kênh, không phải rập khuôn).
+- Các **quy tắc tránh lặp** rút ra được tự đưa vào bước viết kịch bản trong 60 ngày (`topics/<id>/audit.json`).
+- Nên chạy trước khi nộp đơn và mỗi tháng; tab Kiếm tiền tự nhắc khi kênh tiến gần ngưỡng. Không thay được việc YouTube
+  xét duyệt thật. Lệnh: `audit.py <id> [--n 20]`.
+
+## Thư viện ảnh/clip của kênh (`library.py`)
+Dùng lại ảnh/clip Flow đã được duyệt thay vì tạo mới. Ảnh Flow không tốn credit nhưng có giới hạn lượt/ngày; clip tốn
+credit, nên clip dùng lại là tiết kiệm thật.
+- **Nạp**: khi bạn duyệt video, ảnh/clip các cảnh QA chấm ổn được chép vào `library/<id kênh>/` trong thư mục dữ liệu
+  (không bị dọn khi video bị dọn sau 8 ngày; đổi ổ lưu trữ thì được chuyển theo). Nút **Nạp từ video đã duyệt** nạp các
+  video cũ.
+- **Dùng lại** (bước media, trước khi gọi Flow): mỗi cảnh lọc vài ứng viên gần nghĩa, một lần gọi Claude xét từng ứng
+  viên theo 3 điều: người (giới, tuổi, số người), bối cảnh, hành động/đồ vật chính; chỉ nhận khi đạt cả 3 và điểm >= 8/10.
+  Ảnh dùng lại được cắt khung khác đi một chút và vẫn qua QA (QA chấm lỗi thì tạo lại bằng Flow).
+- **Chống rập khuôn**: mỗi mục tối đa 3 video, nghỉ 14 ngày giữa hai lần dùng, mỗi video dùng lại tối đa 35% số cảnh, chỉ
+  trong cùng kênh, cùng chiều khung hình. Tắt ở tab Chủ đề chính hoặc `pipeline.py --no-library`.
+
 ## Tiến độ bật kiếm tiền (`growth.py`, tab Kiếm tiền)
 
 Kênh đang chọn còn cách điều kiện YouTube Partner Program bao xa: thanh tiến độ người đăng ký, giờ xem video dài 365 ngày,
@@ -541,7 +563,17 @@ bật nhãn "AI-generated content".
 Thiết lập một lần cho mỗi chủ đề (bạn tự làm): tạo app ở developers.facebook.com, dùng Graph API Explorer lấy **Page access
 token dài hạn** với quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `publish_video`, rồi dán Page ID
 + token ở tab **Chủ đề chính → Facebook Page** (lưu ở `topics/<id>/facebook.json`, không lên git). Sau đó tab Duyệt có nút
-**Đăng Facebook (nháp)** cho video đã duyệt và đã render bản cuối. Meta giới hạn 30 Reels/24 giờ mỗi Page.
+**Đăng Facebook (nháp)** cho video đã duyệt và đã render bản cuối.
+
+**Reels** (theo tài liệu Meta, đọc 20/12/2026):
+- Tích **Tự đăng Shorts lên Page thành Reels NHÁP sau khi duyệt**: Shorts đã duyệt tự lên Page sau khi có bản render cuối.
+- Reels luôn gửi `is_ai_generated=true` (nhãn AI của Meta) và câu khai báo trong chú thích; chú thích lấy từ bản viết
+  riêng cho Reels (`social/reels.txt`, sản phẩm phụ) nếu có, bỏ hashtag riêng của YouTube như #shorts.
+- Trước khi gửi, tool kiểm tra: 3-90 giây, 24-60 hình/giây (bản xem nhanh 12 hình/giây bị chặn), khung dọc tối thiểu
+  540x960; và giới hạn 30 Reels qua API mỗi 24 giờ cho một Page. Sau khi gửi, tool hỏi trạng thái xử lý và kiểm tra bản
+  quyền của Meta, ghi vào `meta.json`.
+- Chưa tìm được trang chính thức của Meta xác nhận Page ở Việt Nam có được kiếm tiền từ Reels hay không: xem trong Meta
+  Business Suite, mục Kiếm tiền của Page.
 Dòng lệnh: `facebook_upload.py check <chủ đề>`, `facebook_upload.py upload <video> [--publish] [--dry-run]`.
 
 ## Logo kênh và nhãn AI

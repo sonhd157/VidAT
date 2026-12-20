@@ -180,7 +180,7 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
     t = T.get(cat)
     if not (t or {}).get("youtube"):
         return (f"✅ Đã duyệt, xếp lịch {slot_label(slot) if slot else '(chưa có lịch)'}. Kênh YouTube của chủ đề chưa kết "
-                "nối nên chưa tải lên: kết nối ở tab Chủ đề chính rồi bấm Duyệt lại, hoặc tải tay.")
+                "nối nên chưa tải lên: kết nối ở tab Chủ đề chính rồi bấm Duyệt lại, hoặc tải tay." + after_approve(slug))
     jf = job / "job.json"
     parent = json.loads(jf.read_text(encoding="utf-8")).get("parent") if jf.exists() else None
     if parent:
@@ -214,6 +214,14 @@ def after_approve(slug: str) -> str:
     job = JOBS / slug
     tid = T.job_category(job)
     out = []
+    try:  # ảnh/clip Flow đã được bạn duyệt -> thư viện kênh để dùng lại
+        import library
+
+        n = library.add(slug, log=lambda *_: None)
+        if n:
+            out.append(f"thêm {n} ảnh/clip vào thư viện kênh")
+    except Exception as e:  # noqa: BLE001
+        out.append(f"thư viện: {str(e)[:120]}")
     try:
         import byproducts as B
 
@@ -230,6 +238,17 @@ def after_approve(slug: str) -> str:
             out.append(f"bài nháp website: {i.get('url')}")
     except Exception as e:  # noqa: BLE001
         out.append(f"website: {str(e)[:120]}")
+    try:  # Reels nháp lên Facebook Page: chỉ Shorts, chỉ bản render cuối, chỉ khi bạn bật
+        import facebook_upload as FB
+
+        m = meta_of(job)
+        rj = job / "render.json"
+        final = rj.exists() and json.loads(rj.read_text(encoding="utf-8")).get("mode") != "preview"
+        if FB.load_cfg(tid).get("auto") and m.get("format") != "long" and final and not (m.get("facebook") or {}).get("id"):
+            i = FB.upload(slug, publish=False)
+            out.append(f"Reels nháp Facebook: id {i.get('id')}")
+    except BaseException as e:  # noqa: BLE001  (SystemExit khi video chưa đạt yêu cầu Reels)
+        out.append(f"Facebook: {str(e)[:160]}")
     return ("\n\n" + "; ".join(out)) if out else ""
 
 

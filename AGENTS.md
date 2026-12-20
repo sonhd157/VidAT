@@ -54,7 +54,14 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 3. Link affiliate đo được: `links.py` (sổ `topics/<id>/links.json`), công cụ MCP tùy chọn `create_shortlink`,
    `get_link_stats`; bước kit tạo link theo vị trí (mô tả, bình luận ghim, bài viết), lỗi thì dùng link gốc.
 - Đã thử: mục 1 với số liệu giả (chưa có kênh thật); mục 2, 3 với máy giả lập và Claude thật.
-- Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang; thử với website MCP thật và kênh YouTube thật.
+
+### Đợt tiếp (người dùng duyệt 20/12/2026: ý 1, 2, 5): ĐÃ XONG
+- Kiểm tra rập khuôn: `audit.py` (số đo bằng máy + Claude), tab Kiếm tiền; `audit.avoid_block` vào lời nhắc viết kịch bản.
+- Thư viện ảnh/clip theo kênh: `library.py`, dữ liệu `storage.LIBRARY` (`library/<id>/`, có trong `storage.SUBDIRS`);
+  nạp khi duyệt (`review_desk.after_approve`), dùng lại ở đầu `stage_media` (tắt: topic `library: false` / `--no-library`).
+- Reels Facebook: `facebook_upload.py` thêm `is_ai_generated`, kiểm tra 3-90 giây/24-60 fps/khung dọc, giới hạn
+  30/24 giờ, tự đăng nháp sau duyệt (`facebook.json` `auto`). `after_approve` giờ chạy cả khi kênh chưa nối YouTube.
+- Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang; thử với website MCP thật, kênh YouTube thật, Page Facebook thật.
 
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
 Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video (xem STRATEGY.md).

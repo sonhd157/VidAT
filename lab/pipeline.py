@@ -262,6 +262,10 @@ def stage_script(job: Path, args) -> None:
                 prompt += "\n\n" + lessons
                 log("  áp dụng bài học từ số liệu kênh (topics/<id>/insights.md)")
         prompt += __import__("groups").block(cat, "script", args.lang)
+        avoid = __import__("audit").avoid_block(cat.get("id"))  # khuôn lặp đã phát hiện ở lần kiểm tra rập khuôn
+        if avoid:
+            prompt += avoid
+            log("  áp dụng quy tắc tránh lặp khuôn (tab Kiếm tiền, kiểm tra rập khuôn)")
         prompt += plan_prompt(plan_info(job), args.lang)
         log("Gọi Claude Code (subscription) viết kịch bản...")
         last = ""
@@ -777,6 +781,13 @@ def stage_media(job: Path, args) -> None:
     style = script.get("style", "")
     long = script.get("format") == "long"
     video_mode = script.get("visual") == "video"
+    if not getattr(args, "no_library", False):  # dùng lại ảnh/clip đã duyệt của kênh trước khi gọi Flow
+        try:
+            import library
+
+            library.reuse(job, script, log=log, clips=bool(args.flow or video_mode))
+        except Exception as e:  # noqa: BLE001
+            log(f"  thư viện kênh lỗi (bỏ qua, tạo mới bằng Flow): {str(e)[:160]}")
     todo = []
     for i, sc in enumerate(script["scenes"], 1):
         vid = job / "flow" / f"scene-{i}.mp4"
@@ -1625,6 +1636,7 @@ def main() -> None:
                     help="phong cách phụ đề")
     ap.add_argument("--transition", choices=["mix", "fade", "push", "zoom", "flash", "leak", "slide"], default="mix",
                     help="chuyển cảnh (mix: luân phiên)")
+    ap.add_argument("--no-library", action="store_true", help="không dùng lại ảnh/clip từ thư viện kênh (library.py)")
     ap.add_argument("--shorts-after", action="store_true",
                     help="video dài: làm xong thì cắt thêm 3 Shorts dẫn về video gốc (shorts_from_long.py)")
     ap.add_argument("--category", help="id chủ đề chính (topics.py list); video chỉ đăng lên kênh của chủ đề này")
