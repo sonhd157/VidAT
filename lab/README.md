@@ -10,7 +10,8 @@ Chiến lược kênh, chính sách kiếm tiền và lộ trình phát triển:
 ## Giao diện (khuyên dùng)
 
 Bấm đúp **VidAT** trên Desktop (hoặc `lab\VidAT.bat`). Trình duyệt mở `http://127.0.0.1:7860` (chỉ trên máy này).
-Cửa sổ đen đi kèm là app: đóng nó để tắt. Cần Docker Desktop đang chạy và máy đã đăng nhập Claude Code.
+App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu bị tắt bất thường; nhật ký ở `lab\app.log`. Tắt app bằng nút
+**Tắt VidAT** ở tab Cài đặt. Cần Docker Desktop đang chạy và máy đã đăng nhập Claude Code.
 
 - **Tạo video**: nhập chủ đề, bấm Tạo video, xem tiến trình; xong thì xem video và copy tiêu đề/mô tả/hashtag.
 - **Tùy chọn**: ngôn ngữ, số cảnh, ảnh Flow (0 credit), clip Flow cảnh mở đầu (~24 credit), giới hạn credit.

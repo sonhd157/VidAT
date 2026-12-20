@@ -377,6 +377,14 @@ def flow_check():
     return "⚠ Chưa dùng được Flow. Bấm 'Đăng nhập Flow'.\n" + text[-600:]
 
 
+def shutdown_app():
+    """Tắt hẳn app (launcher thấy mã 0 thì không khởi động lại). Việc đang chạy dở trong hàng đợi sẽ dừng theo."""
+    import threading
+
+    threading.Timer(1.5, lambda: os._exit(0)).start()
+    return "Đã tắt VidAT. Mở lại bằng lối tắt **VidAT** trên Desktop."
+
+
 def env_status():
     d = "✅ Docker đang chạy" if docker_ok() else "⛔ Docker chưa chạy (mở Docker Desktop)"
     c = "✅ Có Claude Code CLI" if shutil.which("claude") else "⛔ Không thấy lệnh `claude`"
@@ -660,6 +668,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             env_btn = gr.Button("Kiểm tra môi trường")
             env_msg = gr.Markdown()
             env_btn.click(env_status, None, env_msg)
+
+            gr.Markdown("### Tắt app\nApp chạy ngầm (không có cửa sổ đen); nhật ký ở `lab\\app.log`. "
+                        "Đang tạo video thì đợi xong rồi hãy tắt.")
+            stop_btn = gr.Button("Tắt VidAT", variant="stop")
+            stop_msg = gr.Markdown()
+            stop_btn.click(shutdown_app, None, stop_msg)
 
     cat_sel.change(jobs_update, [cat_sel, only_cat], jobs)
     cat_sel.change(lambda c: gr.update(choices=list_analyses(c), value=None), cat_sel, a_old)
