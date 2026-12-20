@@ -44,6 +44,9 @@ class NeedSetup(RuntimeError):
     pass
 
 
+OPEN_BROWSER = True  # auth --no-browser: chỉ in link, bạn tự dán vào trình duyệt/cửa sổ ẩn danh bạn chọn
+
+
 def credentials(tid: str, interactive: bool = False):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -67,7 +70,7 @@ def credentials(tid: str, interactive: bool = False):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET), SCOPES)
-    creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=True,
+    creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=OPEN_BROWSER,
                                   authorization_prompt_message="Mở trình duyệt để cấp quyền: {url}",
                                   success_message="Đã kết nối YouTube. Có thể đóng tab này.", timeout_seconds=300,
                                   prompt="select_account consent")
@@ -325,7 +328,9 @@ def explain(e: BaseException) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Đăng video lên YouTube (API chính thức)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("auth").add_argument("category")
+    au = sub.add_parser("auth")
+    au.add_argument("category")
+    au.add_argument("--no-browser", action="store_true", help="không tự mở trình duyệt, chỉ in link để bạn dán vào trình duyệt tự chọn")
     sub.add_parser("status").add_argument("category")
     up = sub.add_parser("upload")
     up.add_argument("slug")
@@ -337,6 +342,8 @@ def main() -> None:
     a = ap.parse_args()
     try:
         if a.cmd == "auth":
+            global OPEN_BROWSER
+            OPEN_BROWSER = not a.no_browser
             try:
                 connect(a.category)
             except (NeedSetup, SystemExit):
