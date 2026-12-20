@@ -24,6 +24,7 @@ from pathlib import Path
 import requests
 
 ROOT = Path(__file__).resolve().parent
+from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 
@@ -95,7 +96,7 @@ def caption(meta: dict) -> str:
 
 
 def upload(slug: str, publish: bool = False, dry_run: bool = False) -> dict:
-    job = ROOT / "jobs" / slug
+    job = JOBS / slug
     meta = json.loads((job / "meta.json").read_text(encoding="utf-8"))
     tid = T.job_category(job)
     if not tid:

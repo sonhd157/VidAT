@@ -15,7 +15,7 @@ from pathlib import Path
 
 import topics as T
 
-JOBS = Path(__file__).resolve().parent / "jobs"
+from storage import JOBS  # noqa: E402
 TITLE_LIMIT = 0.6    # hệ số Dice trigram tiêu đề/ý tưởng (đo: cùng đề tài 0.66-0.79, đề tài khác < 0.45)
 TEXT_LIMIT = 0.12    # Jaccard cụm 3 từ của lời thoại (kịch bản khác nhau cùng đề tài thường < 0.05)
 

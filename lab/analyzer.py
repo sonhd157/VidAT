@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "analysis"
+from storage import ANALYSIS as OUT  # noqa: E402
 PY = sys.executable
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
 

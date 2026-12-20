@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 FILE = ROOT / "topics.json"
 ASSETS = ROOT / "topics"
 TOKENS = ROOT / ".youtube"
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 
 
 def slugify(text: str) -> str:

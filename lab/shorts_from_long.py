@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
 from analyzer import ask_claude  # noqa: E402
 import topics as T  # noqa: E402
@@ -42,7 +43,7 @@ def main() -> None:
     ap.add_argument("--count", type=int, default=3)
     ap.add_argument("--dry-run", action="store_true", help="chỉ in các ý Short, không tạo video")
     a = ap.parse_args(argv)
-    job = ROOT / "jobs" / a.slug
+    job = JOBS / a.slug
     s = json.loads((job / "script.json").read_text(encoding="utf-8"))
     tid = T.job_category(job)
     cat = T.get(tid)

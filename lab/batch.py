@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+from storage import JOBS  # noqa: E402
 PY = sys.executable
 
 
@@ -76,7 +77,7 @@ def wait_until(hhmm: str) -> None:
 
 
 def job_state(slug: str) -> dict:
-    f = ROOT / "jobs" / slug / "job.json"
+    f = JOBS / slug / "job.json"
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
@@ -85,7 +86,7 @@ OUT = {"env": {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}}  #
 
 def _set_current(slug: str | None) -> None:
     """Ghi video đang làm vào khóa hàng đợi để bước dọn dự án không đụng tới nó."""
-    lock = ROOT / "jobs" / ".batch.json"
+    lock = JOBS / ".batch.json"
     try:
         if not lock.exists():
             return
@@ -168,7 +169,7 @@ def _main() -> None:
                     help="ghi nhật ký vào jobs/batch-*.log và giữ khóa hàng đợi (dùng khi Task Scheduler chạy ngầm)")
     a = ap.parse_args(argv)
     if a.log_auto:
-        lock = ROOT / "jobs" / ".batch.json"
+        lock = JOBS / ".batch.json"
         if lock.exists():
             try:
                 pid = json.loads(lock.read_text(encoding="utf-8")).get("pid", 0)
@@ -179,7 +180,7 @@ def _main() -> None:
             except (ValueError, OSError):
                 pass
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
-        logf = (ROOT / "jobs" / f"batch-{stamp}.log").open("a", encoding="utf-8", buffering=1)
+        logf = (JOBS / f"batch-{stamp}.log").open("a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = logf
         OUT.update(stdout=logf, stderr=subprocess.STDOUT)
         lock.write_text(json.dumps({"pid": os.getpid(), "log": Path(logf.name).name, "count": a.max,
@@ -294,7 +295,7 @@ def _main() -> None:
                        "Các video còn lại dùng hình vẽ; chạy lại từ bước Ảnh/clip Flow sau.", "warn")
         if i < len(topics):
             time.sleep(a.pause)
-    out = ROOT / "jobs" / f"batch-{datetime.now():%Y%m%d-%H%M}.json"
+    out = JOBS / f"batch-{datetime.now():%Y%m%d-%H%M}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     n_ok = sum(r["ok"] for r in results)

@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SKELETON = ROOT / "skeleton"
@@ -1635,6 +1635,12 @@ def main() -> None:
     ap.add_argument("--channel", help="tên kênh (logo chữ cái góc dưới-phải; mặc định đọc brand.json)")
     ap.add_argument("--logo", help="file logo kênh (png/jpg/webp, nên vuông)")
     args = ap.parse_args()
+    import storage
+
+    try:
+        storage.require()
+    except storage.StorageMissing as e:
+        sys.exit(f"⛔ {e}. Cắm ổ/kiểm tra lại ở tab Cài đặt → Thư mục lưu dữ liệu.")
     if args.format == "long" and args.rate == "+0%":
         args.rate = "-10%"  # video dài cho người lớn tuổi: đọc chậm hơn một chút
 

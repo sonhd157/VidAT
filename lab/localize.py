@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 
 PROMPT = """Bạn là biên tập viên YouTube song ngữ. Chuyển thể video tiếng Việt dưới đây thành bản TIẾNG ANH cho khán giả nói
 tiếng Anh (chủ yếu Mỹ/Anh/Canada/Úc: người lớn tuổi và con cháu chăm sóc ông bà). Kênh tiếng Anh: "{channel}" ({desc}).

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 MIN_VIDEOS = 3  # ít hơn thì chưa đủ để rút bài học
 
 BASE_METRICS = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained"

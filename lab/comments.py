@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 from analytics import published_jobs  # noqa: E402
@@ -146,7 +147,7 @@ def send(tid: str, slug: str, thread_id: str, text: str) -> str:
         return "trống"
     yt, _, _ = Y.bound_service(tid)
     yt.comments().insert(part="snippet", body={"snippet": {"parentId": thread_id, "textOriginal": text}}).execute()
-    job = ROOT / "jobs" / slug
+    job = JOBS / slug
     data = load(job)
     th = data["threads"].get(thread_id, {})
     th.update(replied=True, sent=True, sent_text=text, sent_at=datetime.now().isoformat(timespec="seconds"))

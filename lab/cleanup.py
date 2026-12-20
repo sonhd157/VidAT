@@ -1,4 +1,5 @@
-"""Dọn thư mục dự án VidAT (chỉ trong thư mục lab và thư mục con, không đụng file ngoài).
+"""Dọn dữ liệu VidAT: chỉ trong thư mục dự án lab và thư mục lưu dữ liệu đã đặt ở Cài đặt (vd ổ ngoài), không đụng
+file nào khác.
 
 Quy tắc:
 - Video đã đăng: xóa ngay file trung gian không còn cần (dự án dựng, ảnh kiểm tra, ảnh chụp lỗi Flow).
@@ -8,6 +9,7 @@ Quy tắc:
 - Video làm dở (không ra được MP4) không ai đụng tới 8 ngày: xóa cả thư mục.
 - Video chờ duyệt / cần sửa / đã duyệt chưa đăng: không bao giờ tự xóa.
 - Nhật ký hàng đợi cũ hơn 8 ngày: xóa; app.log quá 5 MB: giữ 1 MB cuối.
+- File tạm trong thư mục dữ liệu (tmp: file tạm của ffmpeg/npx/Claude, bộ nhớ đệm video của giao diện) cũ hơn 1 ngày.
 
   python cleanup.py            # xem trước, không xóa gì
   python cleanup.py --apply    # dọn thật
@@ -22,18 +24,31 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-JOBS = ROOT / "jobs"
+import storage  # noqa: E402
+from storage import JOBS  # noqa: E402
+
 ARCHIVE_DAYS = 8  # mốc tối ưu 7 ngày + 1
 KEEP_SUFFIX = {".json", ".md", ".srt", ".txt"}
 INTERMEDIATE = ("project", "qa", "flow-debug")
+TMP_DAYS = 1
+
+
+def roots() -> list[Path]:
+    """Các thư mục được phép dọn: thư mục dự án + thư mục dữ liệu đã đặt (nếu có)."""
+    out = [ROOT]
+    d = storage.configured()
+    if d and d.exists():
+        out.append(d.resolve())
+    return out
 
 
 def _inside(p: Path) -> bool:
-    """Chỉ đụng vào đường dẫn thật nằm trong thư mục dự án, không theo liên kết/junction ra ngoài."""
+    """Chỉ đụng vào đường dẫn thật nằm trong thư mục dự án hoặc thư mục dữ liệu, không theo liên kết/junction ra ngoài."""
     try:
         if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
             return False
-        return p.resolve().is_relative_to(ROOT)
+        r = p.resolve()
+        return any(r != base and r.is_relative_to(base) for base in roots())
     except OSError:
         return False
 
@@ -125,6 +140,14 @@ def plan(now: datetime | None = None) -> list[dict]:
             out.append({"slug": job.name, "action": "delete", "paths": [job],
                         "why": f"làm dở, {(now - last_touch(job)).days} ngày không ai đụng tới",
                         "title": meta.get("title") or job.name})
+    if storage.TMP and storage.TMP.exists():
+        for f in storage.TMP.iterdir():
+            try:
+                newest = max([f.stat().st_mtime] + ([x.stat().st_mtime for x in f.rglob("*")] if f.is_dir() else []))
+            except OSError:
+                continue
+            if now - datetime.fromtimestamp(newest).astimezone() >= timedelta(days=TMP_DAYS):
+                out.append({"slug": "", "action": "tmp", "paths": [f], "why": "file tạm cũ", "title": f"tmp\\{f.name}"})
     for f in JOBS.glob("batch-*.log"):
         if now - datetime.fromtimestamp(f.stat().st_mtime).astimezone() >= timedelta(days=ARCHIVE_DAYS):
             out.append({"slug": "", "action": "log", "paths": [f], "why": "nhật ký hàng đợi cũ", "title": f.name})
@@ -132,6 +155,11 @@ def plan(now: datetime | None = None) -> list[dict]:
 
 
 def run(apply: bool = False, log=print, now: datetime | None = None) -> dict:
+    ok, why = storage.status()
+    if not ok:
+        log("Không dọn được: " + why.replace("`", ""))
+        return {"items": [], "freed": 0}
+    log("Dọn trong: " + ", ".join(str(r) for r in roots()))
     items = plan(now)
     freed = 0
     for it in items:

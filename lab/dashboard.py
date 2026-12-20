@@ -12,7 +12,7 @@ from pathlib import Path
 
 import topics as T
 
-JOBS = Path(__file__).resolve().parent / "jobs"
+from storage import JOBS  # noqa: E402
 CLIP_CREDITS = 10  # Veo 3.1 Lite: 10 credit / clip 8 giây (ảnh Nano Banana: 0)
 
 COLS = ["Video", "Ngày", "Loại", "Dài (phút)", "Credit Flow", "Gọi Claude", "Làm (phút)", "Trạng thái",

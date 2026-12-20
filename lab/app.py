@@ -16,6 +16,8 @@ from datetime import datetime
 from pathlib import Path
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import storage  # noqa: E402  (đặt thư mục tạm của Gradio vào thư mục dữ liệu trước khi import gradio)
 import gradio as gr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
@@ -23,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 import review_desk as R  # noqa: E402
 import ops  # noqa: E402
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 BRAND_FILE = ROOT / "brand.json"
 BRAND_DIR = ROOT / "brand"
@@ -34,7 +36,7 @@ STYLE_CHOICES = {"Karaoke: chữ viền, từ đang đọc đổi màu": "karaok
                  "Chữ lớn 1-2 từ đập vào (năng động)": "bold", "Tối giản, gạch chân từ đang đọc": "minimal"}
 TRANS_CHOICES = {"Luân phiên nhiều kiểu": "mix", "Mờ dần": "fade", "Đẩy lên": "push", "Trượt ngang": "slide",
                  "Phóng mờ": "zoom", "Chớp sáng": "flash", "Vệt sáng (light leak)": "leak"}
-ANALYSIS = ROOT / "analysis"
+from storage import ANALYSIS  # noqa: E402
 
 
 def vieneu_voices() -> list[tuple[str, str]]:
@@ -422,7 +424,7 @@ def opt_d7(pick):
     try:
         if what == "shorts":
             f = optimize.d7_shorts(slug)
-            return f"✅ Đang cắt Shorts ở nền (nhật ký: `{f.relative_to(ROOT)}`); Shorts sẽ vào tab Duyệt."
+            return f"✅ Đang cắt Shorts ở nền (nhật ký: `{f}`); Shorts sẽ vào tab Duyệt."
         if what == "done":
             optimize.skip(slug, "d7")
             return "Đã đánh dấu xong."
@@ -430,6 +432,44 @@ def opt_d7(pick):
         return f"✅ Đã thêm vào lịch nội dung: {item['topic']} (đăng {item['publish'][:16].replace('T', ' ')})"
     except Exception as e:  # noqa: BLE001
         return f"⛔ {e}"
+
+
+def drives_info() -> str:
+    import string
+
+    rows = []
+    for L in string.ascii_uppercase:
+        d = Path(f"{L}:\\")
+        try:
+            if d.exists():
+                u = shutil.disk_usage(d)
+                rows.append(f"`{L}:` còn trống {u.free / 1e9:.0f} / {u.total / 1e9:.0f} GB")
+        except OSError:
+            continue
+    return "Các ổ đang thấy: " + " · ".join(rows)
+
+
+def storage_view():
+    ok, why = storage.status()
+    cur = storage.configured()
+    head = ("✅ " if ok else "⛔ ") + "Đang lưu dữ liệu ở: " + why
+    return head + "\n\n" + drives_info(), str(cur or "")
+
+
+def storage_save(path, move):
+    path = (path or "").strip().strip('"')
+    log: list[str] = []
+    yield "⏳ Đang xử lý…"
+    try:
+        storage.set_dir(path or None, move=bool(move), log=log.append)
+    except Exception as e:  # noqa: BLE001
+        yield "\n".join(f"- {x}" for x in log) + f"\n\n⛔ {e}"
+        return
+    import threading
+
+    threading.Timer(2.0, lambda: os._exit(75)).start()  # launcher khởi động lại app với thư mục mới
+    yield ("\n".join(f"- {x}" for x in log) + "\n\n✅ Xong. App tự khởi động lại trong vài giây: đợi khoảng 30 giây rồi "
+           "**tải lại trang** (F5). Nếu mở app bằng lệnh thay vì lối tắt VidAT thì tự chạy lại app.")
 
 
 def clean_preview():
@@ -918,7 +958,7 @@ def queue_start(cat, report, picked, start_at, shorts_too, lang, tts, vieneu_voi
                                       "started": stamp}), encoding="utf-8")
     when = f"lúc {start_at.strip()}" if (start_at or "").strip() else "ngay"
     return (f"✅ Đã xếp {len(items)} video vào hàng đợi, bắt đầu {when}. Hàng đợi chạy ngầm, tắt giao diện cũng không sao "
-            f"(nhưng đừng tắt máy). Nhật ký: `jobs\\{logf.name}`")
+            f"(nhưng đừng tắt máy). Nhật ký: `{logf}`")
 
 
 def queue_status():
@@ -1334,6 +1374,10 @@ CSS = "#log textarea { font-family: Consolas, monospace; font-size: 12px; }"
 with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
     gr.Markdown("## VidAT: tạo video ngắn tự động\nChủ đề → kịch bản (Claude) → giọng đọc → ảnh/clip Google Flow → MP4 (Shorts 9:16 hoặc video dài 16:9). "
                 "Chỉ đăng YouTube khi bạn bật (mặc định **riêng tư** để duyệt); TikTok đăng tay.")
+    st_banner = gr.Markdown()
+    demo.load(lambda: "" if storage.status()[0] else ("### ⛔ Không thấy thư mục lưu dữ liệu\n" + storage.status()[1]
+              + "\n\nCắm ổ ngoài rồi tải lại trang (F5), hoặc đặt lại thư mục ở **Cài đặt → Thư mục lưu dữ liệu**. "
+              "Trong lúc này không tạo/duyệt/đăng video được."), None, st_banner)
     _tc = topic_choices()
     cat_sel = gr.Dropdown(_tc, value=_tc[0][1] if _tc else None, label="Chủ đề chính (phân tích, tạo video, đăng đều theo chủ đề này)",
                           info="Quản lý ở tab Chủ đề chính")
@@ -1779,11 +1823,25 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 o_backup.click(ops_backup, None, o_bmsg)
                 o_ev.click(ops_events, None, o_events)
 
+            with gr.Accordion("Thư mục lưu dữ liệu (video, ảnh, file tạm)", open=False):
+                gr.Markdown("Video, ảnh/clip Flow, âm thanh, báo cáo phân tích và file tạm (ffmpeg, render, bộ nhớ đệm giao "
+                            "diện) nằm ở thư mục này; đặt sang ổ cứng gắn ngoài để đỡ chật ổ dự án. Cấu hình chủ đề, đăng nhập, "
+                            "token, lịch vẫn ở trong `lab\\`. Ổ ngoài chưa cắm thì tool **dừng và báo**, không ghi sang chỗ "
+                            "khác. Nên dùng ổ định dạng NTFS hoặc exFAT, giữ cố định ký tự ổ (Disk Management → Change Drive "
+                            "Letter). Ổ ngoài chậm (HDD qua USB) làm render chậm hơn một chút.")
+                st_info = gr.Markdown()
+                st_path = gr.Textbox(label="Thư mục (đường dẫn đầy đủ, vd F:\\VidAT-data; để trống = về mặc định trong lab)")
+                st_move = gr.Checkbox(value=True, label="Chuyển dữ liệu hiện có sang (chép xong, kiểm tra đủ rồi mới xóa bản cũ)")
+                st_go = gr.Button("Lưu và khởi động lại app", variant="primary")
+                st_msg = gr.Markdown()
+                st_go.click(storage_save, [st_path, st_move], st_msg, concurrency_id="pipeline")
+                demo.load(storage_view, None, [st_info, st_path])
+
             with gr.Accordion("Dọn dự án và tốc độ render", open=False):
-                gr.Markdown("Chỉ dọn trong thư mục dự án `lab\\`: video **đã đăng từ 8 ngày** bị xóa hẳn (MP4, ảnh, clip, âm "
+                gr.Markdown("Chỉ dọn trong thư mục dự án `lab\\` và thư mục lưu dữ liệu ở trên: video **đã đăng từ 8 ngày** bị xóa hẳn (MP4, ảnh, clip, âm "
                             "thanh), chỉ giữ hồ sơ chữ vài KB để chống trùng, học từ số liệu, trả lời bình luận; video đã đăng "
                             "xóa file dựng trung gian; video làm dở 8 ngày không đụng tới bị xóa; video chờ duyệt không bao "
-                            "giờ bị xóa. Hàng đợi theo lịch tự dọn mỗi lần chạy.")
+                            "giờ bị xóa; file tạm cũ hơn 1 ngày bị xóa. Hàng đợi theo lịch tự dọn mỗi lần chạy.")
                 with gr.Row():
                     cl_prev = gr.Button("Xem trước")
                     cl_sure = gr.Checkbox(label="Tôi hiểu: xóa hẳn, không khôi phục được")

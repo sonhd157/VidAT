@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 
-JOBS = ROOT / "jobs"
-ANALYSIS = ROOT / "analysis"
+from storage import JOBS  # noqa: E402
+from storage import ANALYSIS  # noqa: E402
 LEAD_DAYS = 2  # sản xuất xong trước ngày đăng ít nhất 2 ngày (còn thời gian duyệt/sửa)
 
 # Ngày cố định (dương lịch) + vài ngày âm lịch đã quy đổi chắc chắn. Không có trong bảng thì không đưa vào kế hoạch.

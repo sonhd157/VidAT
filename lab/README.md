@@ -311,9 +311,25 @@ YouTube Studio. Bỏ qua bằng `--no-ads`.
 .\venv\Scripts\python.exe optimize.py run --category <id>
 ```
 
+## Thư mục lưu dữ liệu, ổ cứng gắn ngoài (`storage.py`)
+
+Video, ảnh/clip Flow, âm thanh, báo cáo phân tích (`jobs\`, `analysis\`) và file tạm (`tmp\`: ffmpeg, npx, Claude, bộ
+nhớ đệm video của giao diện) nằm ở **thư mục lưu dữ liệu**. Mặc định là `lab\`; đặt sang ổ ngoài ở **Cài đặt → Thư mục
+lưu dữ liệu**: nhập đường dẫn (vd `F:\VidAT-data`), tích **Chuyển dữ liệu hiện có sang**, bấm **Lưu và khởi động lại app**.
+- Chuyển an toàn: kiểm tra đủ dung lượng, chép từng video, so dung lượng bản chép rồi mới đổi cấu hình và xóa bản cũ; lỗi
+  giữa chừng thì giữ nguyên dữ liệu và cấu hình cũ. Không đổi được khi hàng đợi đang chạy.
+- Cấu hình chủ đề, đăng nhập Flow/YouTube, token, lịch, sao lưu vẫn nằm trong `lab\` (cấu hình ở `lab\storage.json`).
+- Ổ ngoài chưa cắm hoặc đổi ký tự ổ: tạo video, hàng đợi qua đêm và dọn dự án **dừng và báo**, giao diện hiện cảnh báo;
+  tool không ghi sang chỗ khác để dữ liệu không bị chia đôi. Nên cố định ký tự ổ (Disk Management → Change Drive Letter).
+- Nên dùng ổ NTFS hoặc exFAT. Docker Desktop đọc ghi được mọi ổ của Windows (đã thử render trên ổ khác với ổ dự án).
+```powershell
+.\venv\Scripts\python.exe storage.py show
+.\venv\Scripts\python.exe storage.py set "F:\VidAT-data" --move
+```
+
 ## Dọn dự án (`cleanup.py`)
 
-Chỉ dọn trong thư mục `lab\` (không đụng file ngoài, kể cả bộ nhớ đệm Docker hay Gradio):
+Chỉ dọn trong thư mục `lab\` và thư mục lưu dữ liệu đã đặt (không đụng file nào khác, kể cả bộ nhớ đệm Docker):
 - Video đã đăng: xóa ngay file dựng trung gian (`project`, `qa`, `flow-debug`).
 - Video đã đăng **từ 8 ngày** (mốc tối ưu 7 ngày + 1): xóa hẳn MP4, ảnh, clip, âm thanh, thumbnail; chỉ giữ hồ sơ chữ
   (`*.json`, `*.md`, `*.srt`, vài KB) để chống trùng, học từ số liệu, trả lời bình luận, cắt Shorts, lập kế hoạch vẫn
@@ -321,6 +337,7 @@ Chỉ dọn trong thư mục `lab\` (không đụng file ngoài, kể cả bộ 
 - Video làm dở (không ra MP4) mà 8 ngày không ai đụng tới: xóa cả thư mục.
 - Video chờ duyệt / cần sửa / đã duyệt chưa đăng: không bao giờ tự xóa.
 - Nhật ký hàng đợi cũ hơn 8 ngày; `app.log` quá 5 MB thì giữ 1 MB cuối.
+- File tạm trong `tmp\` của thư mục lưu dữ liệu cũ hơn 1 ngày.
 Hàng đợi theo lịch tự dọn mỗi lần chạy; trên giao diện: **Cài đặt → Dọn dự án và tốc độ render** (Xem trước / Dọn ngay).
 ```powershell
 .\venv\Scripts\python.exe cleanup.py            # xem trước

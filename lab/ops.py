@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 CFG = ROOT / "ops.json"
 EVENTS = JOBS / "ops-events.log"
 BACKUPS = ROOT / "backups"
@@ -182,8 +182,13 @@ def health(category: str | None = None, flow: bool = False, need_upload: bool = 
     add("Giọng tiếng Anh (Kokoro)", "ok" if npx else "warn",
         "chạy qua hyperframes tts (offline sau lần tải đầu)" if npx else "không thấy npx (Node.js)")
 
-    gb = free_gb(ROOT)
-    add(f"Ổ trống ({ROOT.drive})", "ok" if gb >= MIN_FREE_GB * 2 else "warn" if gb >= MIN_FREE_GB else "error",
+    import storage
+
+    good, why = storage.status()
+    add("Thư mục dữ liệu", "ok" if good else "error", why.replace("`", ""), True)
+    base = storage.data_root() if good else ROOT
+    gb = free_gb(base)
+    add(f"Ổ trống ({base.drive or base.anchor})", "ok" if gb >= MIN_FREE_GB * 2 else "warn" if gb >= MIN_FREE_GB else "error",
         f"còn {gb:.1f} GB" + ("" if gb >= MIN_FREE_GB * 2 else f" (nên ≥ {MIN_FREE_GB * 2} GB)"), True)
 
     prof = ROOT / ".flow-profile"
@@ -247,7 +252,7 @@ def backup(keep: int = 10) -> Path:
                 for name in ("job.json", "meta.json", "script.json", "usage.json"):
                     f = d / name
                     if d.is_dir() and f.exists():
-                        z.write(f, f.relative_to(ROOT))
+                        z.write(f, Path("jobs") / f.relative_to(JOBS))
     for old in sorted(BACKUPS.glob("vidat-*.zip"))[:-keep]:
         old.unlink(missing_ok=True)
     return out

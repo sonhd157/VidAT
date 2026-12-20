@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 from analyzer import ask_claude, slugify  # noqa: E402
 
-OUT = ROOT / "analysis"
+from storage import ANALYSIS as OUT  # noqa: E402
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
 

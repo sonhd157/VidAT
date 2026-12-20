@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT / "app.log"
 PY = ROOT / "venv" / "Scripts" / "python.exe"
+RESTART = 75  # app thoát với mã này = xin khởi động lại (vd sau khi đổi thư mục lưu dữ liệu)
 NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
@@ -36,6 +37,9 @@ def main() -> None:
             code = subprocess.call(args, cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT,
                                    stdin=subprocess.DEVNULL, creationflags=NOWIN)
         first = False
+        if code == RESTART:
+            note("khởi động lại theo yêu cầu (đổi cài đặt)")
+            continue
         if code == 0:
             note("app đã tắt theo yêu cầu")
             return

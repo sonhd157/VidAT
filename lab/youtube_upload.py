@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 CLIENT_SECRET = ROOT / "client_secret.json"
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402

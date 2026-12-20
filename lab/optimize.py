@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 
-JOBS = ROOT / "jobs"
+from storage import JOBS  # noqa: E402
 MIN_IMPRESSIONS = 300
 MIN_VIEWS_D7 = 50
 DEFAULTS = {"opt_ctr_floor": 4.0, "opt_avp_long": 35.0, "opt_avp_short": 70.0}
