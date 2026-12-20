@@ -1,0 +1,20 @@
+{
+  "checked": "2026-12-20",
+  "sources": ["https://support.google.com/youtube/answer/72851", "https://support.google.com/youtube/answer/12843009",
+              "https://support.google.com/youtube/answer/7101720"],
+  "note": "Ngưỡng tóm tắt từ trang chính thức. Kênh MỚI xin vào từ 01/02/2027 theo ngưỡng mới; kênh đã vào trước đó giữ ngưỡng cũ. Việt Nam có trong danh sách quốc gia được tham gia. Đạt ngưỡng chưa chắc được duyệt (YouTube xét kênh khoảng 1 tháng).",
+  "tiers": [
+    {"id": "fan", "name": "Bậc đầu: hội viên, Super Thanks, YouTube Shopping (chưa chia sẻ doanh thu quảng cáo)",
+     "from": "2000-01-01",
+     "subs": 500, "paths": [{"id": "watch", "hours": 3000, "days": 365}, {"id": "shorts", "views": 3000000, "days": 90}]},
+    {"id": "ads", "name": "Chia sẻ doanh thu quảng cáo (đầy đủ)", "from": "2000-01-01", "until": "2027-01-31",
+     "subs": 1000, "paths": [{"id": "watch", "hours": 4000, "days": 365}, {"id": "shorts", "views": 10000000, "days": 90}]},
+    {"id": "ads", "name": "Chia sẻ doanh thu quảng cáo (đầy đủ)", "from": "2027-02-01",
+     "subs": 1000, "paths": [{"id": "watch", "hours": 8000, "days": 365}, {"id": "shorts", "views": 20000000, "days": 90}]}
+  ],
+  "counts": "Giờ xem tính: video dài CÔNG KHAI. Không tính: video riêng tư/không công khai/đã xóa, quảng cáo, Shorts, livestream không lưu. Lượt xem Shorts tính: Shorts công khai xuất hiện trong luồng Shorts.",
+  "other": ["Bật xác minh 2 bước cho tài khoản Google", "Không có cảnh cáo vi phạm Nguyên tắc cộng đồng còn hiệu lực",
+            "Bật tính năng nâng cao của YouTube", "Có một tài khoản AdSense liên kết (tạo được trong YouTube Studio)",
+            "Tuân thủ chính sách kiếm tiền: nội dung không rập khuôn/lặp lại, khai báo nội dung tổng hợp",
+            "Từ 01/02/2027 kênh phải duy trì hoạt động: 2 video dài hoặc 5 Shorts mỗi 90 ngày (hoặc đủ giờ xem/lượt xem)"]
+}

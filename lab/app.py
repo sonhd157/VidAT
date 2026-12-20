@@ -830,7 +830,7 @@ def review_open(slug, cat):
     th = job / meta["thumbnail"] if meta.get("thumbnail") else None
     items = R.checklist(job)
     done = [x for x in meta.get("approval", {}).get("checked", []) if x in items]
-    slots = R.free_slots(cat) if cat else []
+    slots = R.free_slots(cat, kind=R.kind_of(meta)) if cat else []
     cur = meta.get("approval", {}).get("slot") or (R.planned_slot(job, cat) if cat else None)
     if cur and cur not in slots:
         slots = [cur] + slots
@@ -1057,15 +1057,20 @@ def plan_view(cat):
     return planner.to_md(plan), gr.update(choices=ch, value=[x for x in skipped if x in {c[1] for c in ch}])
 
 
-def plan_make(cat, weeks):
+PREFER_CHOICES = [("Ưu tiên video dài (Shorts cắt từ video dài)", "long"), ("Ưu tiên Shorts", "short"),
+                  ("Cân bằng", "mix")]
+
+
+def plan_make(cat, weeks, launch=False, prefer="long"):
     import planner
 
     if not T.get(cat):
         yield "⛔ Chọn chủ đề chính trước.", gr.update()
         return
-    yield "⏳ Claude đang lập kế hoạch (1-3 phút)…", gr.update()
+    yield ("⏳ Lấy từ khóa người xem đang tìm, rồi Claude lập kế hoạch (2-4 phút)…" if launch
+           else "⏳ Claude đang lập kế hoạch (1-3 phút)…"), gr.update()
     try:
-        planner.make(cat, int(weeks), log=lambda m: None)
+        planner.make(cat, int(weeks), log=lambda m: None, launch=bool(launch), prefer=prefer or "long")
     except BaseException as e:  # noqa: BLE001
         yield f"⛔ Lập kế hoạch lỗi: {e}", gr.update()
         return
@@ -1222,17 +1227,28 @@ DAY_CHOICES = [(R.DAYS_VI[i], i) for i in range(7)]
 def schedule_view(tid):
     t = T.get(tid)
     sch = T.schedule(t or {})
-    return gr.update(value=sch["days"]), sch["time"]
+    sh = sch.get("shorts") or {}
+    return gr.update(value=sch["days"]), sch["time"], gr.update(value=sh.get("days", [])), sh.get("time", "12:00")
 
 
-def schedule_save(tid, days, hhmm):
+def schedule_save(tid, days, hhmm, sdays=None, shhmm=""):
     if not T.get(tid):
         return "Chọn hoặc lưu chủ đề trước."
     if not re.fullmatch(r"\d{1,2}:\d{2}", (hhmm or "").strip()) or not days:
         return "Chọn ít nhất một ngày và giờ dạng HH:MM."
-    T.update_fields(tid, schedule={"days": sorted(int(d) for d in days), "time": hhmm.strip(), "tz": "+07:00"})
+    sch = {"days": sorted(int(d) for d in days), "time": hhmm.strip(), "tz": "+07:00"}
+    if sdays:
+        if not re.fullmatch(r"\d{1,2}:\d{2}", (shhmm or "").strip()):
+            return "Giờ đăng Shorts phải dạng HH:MM."
+        if shhmm.strip() == sch["time"] and set(int(d) for d in sdays) & set(sch["days"]):
+            return "Giờ Shorts trùng giờ video dài trong cùng ngày: chọn giờ khác."
+        sch["shorts"] = {"days": sorted(int(d) for d in sdays), "time": shhmm.strip()}
+    T.update_fields(tid, schedule=sch)
     nxt = R.free_slots(tid, 3)
-    return "✅ Đã lưu lịch đăng. Khung trống sắp tới: " + ", ".join(R.slot_label(x) for x in nxt)
+    msg = "✅ Đã lưu lịch đăng. Video dài sắp tới: " + ", ".join(R.slot_label(x) for x in nxt)
+    if sdays:
+        msg += ". Shorts sắp tới: " + ", ".join(R.slot_label(x) for x in R.free_slots(tid, 3, kind="short"))
+    return msg
 
 
 def use_idea(idea, report):
@@ -1354,6 +1370,29 @@ def dash_fetch(cat):
         yield "\n".join(out[-6:]), gr.update(), gr.update()
     tbl, summ = dash_view(cat)
     yield "\n".join(out[-6:]), tbl, summ
+
+
+def money_view(cat):
+    import growth
+
+    if not T.get(cat):
+        return "Chọn chủ đề chính."
+    return growth.report_md(cat)
+
+
+def money_update(cat):
+    import growth
+    import youtube_upload as Y
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    try:
+        growth.fetch(cat, log=lambda m: None)
+    except Y.NeedSetup as e:
+        return f"⚠ {e}\n\n" + growth.report_md(cat)
+    except BaseException as e:  # noqa: BLE001
+        return f"⛔ Lấy số liệu lỗi: {e}\n\n" + growth.report_md(cat)
+    return growth.report_md(cat)
 
 
 def fb_state(tid):
@@ -1746,6 +1785,9 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                         "ở tab **Duyệt** (khung giờ đăng lấy theo kế hoạch).")
             with gr.Row():
                 p_weeks = gr.Slider(2, 8, value=4, step=1, label="Số tuần", scale=2)
+                p_launch = gr.Checkbox(label="Chế độ ra mắt kênh mới", scale=1,
+                                       info="chủ đề theo từ khóa người xem đang tìm, mỗi video dài tự cắt 3 Shorts")
+                p_prefer = gr.Dropdown(PREFER_CHOICES, value="long", label="Định dạng", scale=2)
                 p_make = gr.Button("Lập kế hoạch", variant="primary", scale=1)
                 p_ref = gr.Button("Tải lại", scale=1)
             p_drop = gr.CheckboxGroup(choices=[], label="Bỏ các mục này khi duyệt (chưa làm)")
@@ -1763,7 +1805,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     p_off = gr.Button("Tắt", variant="stop", scale=1)
                 p_task = gr.Markdown()
             p_view = gr.Markdown()
-            p_make.click(plan_make, [cat_sel, p_weeks], [p_view, p_drop], concurrency_id="analyze")
+            p_make.click(plan_make, [cat_sel, p_weeks, p_launch, p_prefer], [p_view, p_drop], concurrency_id="analyze")
             p_ref.click(plan_view, cat_sel, [p_view, p_drop]).then(plan_task_status, cat_sel, p_task)
             p_ok.click(plan_approve, [cat_sel, p_drop], [p_view, p_drop])
             p_now.click(plan_run_now, cat_sel, p_msg)
@@ -1806,6 +1848,17 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             d_ref.click(dash_view, cat_sel, [d_tab, d_sum])
             d_fetch.click(dash_fetch, cat_sel, [d_msg, d_tab, d_sum], concurrency_id="youtube")
             cat_sel.change(dash_view, cat_sel, [d_tab, d_sum])
+
+        with gr.Tab("Kiếm tiền", id="money"):
+            gr.Markdown("Kênh đang chọn còn cách **điều kiện bật kiếm tiền YouTube** bao xa: người đăng ký, giờ xem video dài "
+                        "(365 ngày), lượt xem Shorts (90 ngày), ngày dự kiến đạt theo tốc độ 28 ngày qua và nên làm gì tiếp. "
+                        "Ngưỡng lấy từ trang chính thức (ypp_rules.json, có ngày kiểm tra). Số liệu là ước tính từ YouTube "
+                        "Analytics; con số chính xác xem trong YouTube Studio, mục Kiếm tiền. Hàng đợi qua đêm tự cập nhật "
+                        "mỗi tuần.")
+            m_up = gr.Button("Cập nhật số liệu từ YouTube", variant="primary")
+            m_md = gr.Markdown()
+            m_up.click(money_update, cat_sel, m_md, concurrency_id="youtube")
+            cat_sel.change(money_view, cat_sel, m_md)
 
         with gr.Tab("Tối ưu", id="optimize"):
             gr.Markdown("Video đã đăng được kiểm tra ở **mốc 48 giờ** (video dài: CTR thumbnail thấp hơn mức thường của kênh "
@@ -1874,6 +1927,10 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 s_days = gr.CheckboxGroup(DAY_CHOICES, value=T.DEFAULT_SCHEDULE["days"], label="Lịch đăng: ngày trong tuần", scale=3)
                 s_time = gr.Textbox(value=T.DEFAULT_SCHEDULE["time"], label="Giờ đăng (giờ VN)", scale=1)
                 s_save = gr.Button("Lưu lịch đăng", scale=1)
+            with gr.Row():
+                s_sdays = gr.CheckboxGroup(DAY_CHOICES, value=[], scale=3,
+                                           label="Lịch Shorts riêng (bỏ trống: Shorts dùng chung lịch trên)")
+                s_stime = gr.Textbox(value="12:00", label="Giờ đăng Shorts", scale=1)
             with gr.Accordion("Bản sắc kênh: dàn nhân vật cố định và giọng riêng", open=False):
                 gr.Markdown("**Nhân vật cố định:** mọi video của kênh dùng đúng phong cách hình và các nhân vật hư cấu này (tiếng "
                             "Anh, gọi nhân vật bằng tên), người xem dễ nhận ra kênh. **Giọng riêng:** ghi âm 6-12 giây giọng của "
@@ -1925,8 +1982,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 _c.change(group_info, [g_main, g_sub, g_senior], g_info)
             g_save.click(group_save, [t_sel, g_main, g_sub, g_aud, g_senior, g_tone, g_profile], g_msg)
             g_make.click(group_profile, [t_sel, g_main, g_sub, g_aud, g_senior, g_tone], [g_profile, g_msg])
-            t_sel.change(schedule_view, t_sel, [s_days, s_time])
-            s_save.click(schedule_save, [t_sel, s_days, s_time], t_msg)
+            t_sel.change(schedule_view, t_sel, [s_days, s_time, s_sdays, s_stime])
+            s_save.click(schedule_save, [t_sel, s_days, s_time, s_sdays, s_stime], t_msg)
             t_sel.change(insights_view, t_sel, i_md)
             t_sel.change(identity_view, t_sel, [id_cast, id_voice, id_consent])
             t_sel.change(cast_view, t_sel, [c_gal, c_st, c_only])

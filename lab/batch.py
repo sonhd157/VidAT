@@ -247,6 +247,14 @@ def _main() -> None:
                 analytics.learn(a.category)
             except BaseException as e:  # noqa: BLE001  (không có số liệu/không kết nối được: vẫn sản xuất)
                 log(f"  bỏ qua bước học số liệu: {e}")
+        import growth
+
+        if growth.stale(a.category):
+            log("Cập nhật tiến độ kiếm tiền (mỗi tuần)...")
+            try:
+                growth.fetch(a.category, log=lambda m: log("  " + m.strip()))
+            except BaseException as e:  # noqa: BLE001
+                log(f"  bỏ qua cập nhật tiến độ: {e}")
     results = []
     log(f"Hàng đợi {len(topics)} video, kênh '{a.category}', tham số thêm: {' '.join(extra) or '(mặc định)'}")
     import dedupe

@@ -1,13 +1,15 @@
 """Lịch nội dung theo series và mùa vụ: mỗi kênh có kế hoạch vài tuần, bạn duyệt một lần, hàng đợi qua đêm tự sản xuất
 trước ngày đăng 2-4 ngày.
 
-  python planner.py make <id chủ đề> [--weeks 4]   # Claude lập kế hoạch -> topics/<id>/plan.json + plan.md
+  python planner.py make <id chủ đề> [--weeks 4] [--launch]   # Claude lập kế hoạch -> topics/<id>/plan.json + plan.md
+                                                   # --launch: kênh mới, ưu tiên chủ đề người xem đang tìm + cắt Shorts
   python planner.py show <id chủ đề>
   python planner.py approve <id chủ đề>            # duyệt kế hoạch (hàng đợi chỉ làm kế hoạch đã duyệt)
   python planner.py due <id chủ đề> [--ahead 4]    # các mục đến hạn sản xuất
 
 Đầu vào cho Claude: định hướng kênh, video đã có (tránh trùng), bài học + video thắng từ số liệu kênh (đề xuất "phần 2"),
-câu hỏi người xem (tab Bình luận), ý tưởng từ báo cáo ngách, mùa vụ/sự kiện trong khoảng kế hoạch.
+câu hỏi người xem (tab Bình luận), ý tưởng từ báo cáo ngách, mùa vụ/sự kiện trong khoảng kế hoạch, tiến độ kiếm tiền
+(growth.py). Chế độ ra mắt thêm từ khóa thật từ gợi ý tìm kiếm YouTube.
 Kế hoạch chỉ là gợi ý: bạn sửa/bỏ mục trước khi duyệt. Không bịa ngày lễ âm lịch ngoài bảng có sẵn bên dưới.
 """
 from __future__ import annotations
@@ -148,6 +150,71 @@ def niche_ideas(tid: str, n: int = 12) -> str:
     return "\n".join(f"- {x}" for x in out[:n]) or "(chưa có báo cáo ngách)"
 
 
+def demand(cat: dict, n: int = 30) -> str:
+    """Cụm từ người xem đang gõ trên YouTube (gợi ý tìm kiếm công khai). Hạt giống: ý tưởng báo cáo ngách của kênh; chưa có
+    thì các cụm trong định hướng kênh."""
+    import niche
+
+    hl = "en" if cat.get("lang") == "en" else "vi"
+    seeds = [x.lstrip("- ").strip() for x in niche_ideas(cat["id"], 8).splitlines() if not x.startswith("(")]
+    if not seeds:
+        seeds = [x.strip() for x in re.split(r"[,.;:\n()]", cat.get("desc") or "") if 2 <= len(x.split()) <= 8][:8]
+    seeds = seeds or [cat["name"]]
+    out: list[str] = []
+    tried: set[str] = set()
+    for s in seeds[:12]:
+        w = re.sub(r"[^\w\s]", " ", s.lower()).split()
+        for q in (" ".join(w[:5]), " ".join(w[:4]), " ".join(w[:3])):  # tên ý tưởng dài ít khi khớp gợi ý: rút ngắn dần
+            if not q or q in tried:
+                continue
+            tried.add(q)
+            found = niche.suggest(q, hl)
+            for kw in found:
+                kw = kw.strip().lower()
+                if kw and kw not in out:
+                    out.append(kw)
+            if len(found) >= 5:
+                break
+        if len(out) >= n:
+            break
+    return "\n".join(f"- {x}" for x in out[:n]) or "(không lấy được gợi ý tìm kiếm: dựa vào định hướng kênh)"
+
+
+def progress_hint(tid: str) -> str:
+    """Tóm tắt tiến độ kiếm tiền (nếu đã có số liệu) để kế hoạch nghiêng về video dài hay Shorts."""
+    try:
+        import growth
+
+        h = growth.history(tid)
+        if not h:
+            return ""
+        snap = h[-1]
+        prog = growth.progress(snap)
+        ads = next((t for t in prog if t["tier"] == "ads"), prog[-1])
+        w = next(p for p in ads["paths"] if p["id"] == "watch")
+        s = next(p for p in ads["paths"] if p["id"] == "shorts")
+        tips = growth.advice(tid, snap, prog)
+        return (f"\nTIẾN ĐỘ KIẾM TIỀN (số liệu thật {snap['date']}): {snap['subs']}/{ads['subs_goal']} người đăng ký, "
+                f"giờ xem video dài {w['pct']:.0f}%, lượt xem Shorts {s['pct']:.0f}% ngưỡng chia sẻ doanh thu quảng cáo.\n"
+                + "\n".join(f"- {x}" for x in tips) + "\n")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+LAUNCH = """
+KÊNH MỚI, CHẾ ĐỘ RA MẮT: mục tiêu những tuần đầu là người đăng ký đầu tiên và giờ xem đủ điều kiện kiếm tiền.
+- Ưu tiên chủ đề người xem ĐANG TÌM (danh sách TỪ KHÓA bên dưới): tên video bám sát cụm từ người ta gõ, nội dung xem được
+  quanh năm, không phụ thuộc tin nóng. Mùa vụ/sự kiện chỉ khi thật sát ngày.
+- Video dài là chính (8-12 phút, mỗi video giải quyết trọn một câu hỏi để giữ người xem). Mỗi video dài sẽ tự cắt 3 Shorts
+  dẫn về video đó, nên không lập mục "short" riêng trừ khi chủ đề thật sự ngắn.
+- Một series trụ cột 4-5 tập rải trong 2 tuần đầu để người xem có lý do đăng ký; mỗi tập trả lời một câu hỏi tìm kiếm.
+- Mỗi video một từ khóa chính KHÁC nhau, ghi vào "keyword" (chép đúng cụm từ trong danh sách nếu có).
+
+TỪ KHÓA NGƯỜI XEM ĐANG TÌM (gợi ý tìm kiếm YouTube lấy hôm nay; bỏ qua cụm lạc đề hoặc không hợp định hướng kênh):
+{demand}
+"""
+
+
 PROMPT = """Bạn là biên tập viên nội dung kênh YouTube "{channel}". Định hướng kênh: {desc}
 Hôm nay {today}. Hãy lập KẾ HOẠCH NỘI DUNG {weeks} tuần, mỗi khung giờ đăng dưới đây đúng MỘT video:
 {slots}
@@ -171,22 +238,29 @@ CÂU HỎI CỦA NGƯỜI XEM (tab Bình luận):
 
 Ý TƯỞNG TỪ BÁO CÁO NGÁCH:
 {niche}
-
+{progress}{launch}
 YÊU CẦU:
 - 1-3 series, mỗi series 3-5 tập nối tiếp có logic (tập sau dựa trên tập trước), tên series ngắn dễ nhớ; phần còn lại là video
   lẻ theo mùa/sự kiện. Video về một ngày lễ phải đăng TRƯỚC ngày đó 3-10 ngày.
-- Mỗi mục: chủ đề cụ thể (như tên video), định dạng "long" (video dài, ghi số phút 6-12) hoặc "short"; kênh này ưu tiên video
-  dài, Shorts sẽ được cắt từ video dài nên chỉ dùng "short" khi chủ đề thật sự ngắn.
+- Mỗi mục: chủ đề cụ thể (như tên video), định dạng "long" (video dài, ghi số phút 6-12) hoặc "short". {fmt_rule}
 - "angle": góc nhìn/điểm khác biệt trong 1 câu. "reason": vì sao làm lúc này (mùa vụ, sự kiện, số liệu, câu hỏi người xem,
-  ngách). Không giật tít, không hứa chữa khỏi bệnh, bám đúng định hướng kênh. Không viện dẫn dữ liệu không có ở trên
-  (vd "người xem hay hỏi" khi chưa có câu hỏi người xem).
+  ngách, từ khóa tìm kiếm). Không giật tít, không hứa hẹn quá mức, bám đúng định hướng kênh và quy tắc nhóm nội dung bên
+  dưới. Không viện dẫn dữ liệu không có ở trên (vd "người xem hay hỏi" khi chưa có câu hỏi người xem).
 - "next_hint" của tập trong series: một câu giới thiệu tập sau (để cuối video nhắc người xem xem tiếp); tập cuối để trống.
 Chỉ trả JSON: {{"series": [{{"name": "...", "why": "..."}}], "items": [{{"slot": 1, "topic": "...", "format": "long",
-"minutes": 8, "series": "tên series hoặc rỗng", "episode": 1, "angle": "...", "reason": "...", "next_hint": "..."}}],
+"minutes": 8, "series": "tên series hoặc rỗng", "episode": 1, "angle": "...", "reason": "...", "next_hint": "...",
+"keyword": "từ khóa chính hoặc rỗng"}}],
 "notes": "nhận xét ngắn về kế hoạch"}}"""
 
 
-def make(tid: str, weeks: int = 4, log=print) -> dict:
+FMT_RULE = {"long": "Kênh này ưu tiên video dài, Shorts sẽ được cắt từ video dài nên chỉ dùng \"short\" khi chủ đề thật "
+                    "sự ngắn.",
+            "short": "Kênh này chủ yếu làm Shorts (30-60 giây): dùng \"short\" là chính, \"long\" khi chủ đề cần giải thích "
+                     "kỹ.",
+            "mix": "Cân bằng video dài và Shorts theo chủ đề."}
+
+
+def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str = "long") -> dict:
     import analyzer
     import dedupe
     import review_desk as R
@@ -202,7 +276,11 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
     if not slots:
         raise SystemExit("Không có khung giờ đăng trống (xem lịch đăng ở tab Chủ đề chính)")
     start, end = datetime.fromisoformat(slots[0]).date(), datetime.fromisoformat(slots[-1]).date()
-    log(f"Lập kế hoạch {len(slots)} video ({start:%d/%m} - {end:%d/%m}) cho kênh '{cat['name']}'...")
+    log(f"Lập kế hoạch {len(slots)} video ({start:%d/%m} - {end:%d/%m}) cho kênh '{cat['name']}'"
+        + (" (chế độ ra mắt)" if launch else "") + "...")
+    import groups
+
+    launch_txt = LAUNCH.format(demand=demand(cat)) if launch else ""
     prompt = PROMPT.format(
         channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:600],
         today=f"{date.today():%d/%m/%Y}", weeks=weeks,
@@ -210,10 +288,11 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
         season=season_context(start, end, cat.get("lang", "vi")) + ("\nMùa vụ/sự kiện riêng của nhóm nội dung kênh: " + __import__("groups").seasons(cat) if __import__("groups").seasons(cat) else ""),
         existing=dedupe.titles_for_prompt(tid) or "(chưa có)",
         winners=winners(tid), lessons=insights_text(tid, 1500) or "(chưa có)",
-        comments=comment_ideas(tid), niche=niche_ideas(tid))
+        comments=comment_ideas(tid), niche=niche_ideas(tid), progress=progress_hint(tid), launch=launch_txt,
+        fmt_rule=FMT_RULE.get(prefer, FMT_RULE["long"]))
     import i18n
 
-    prompt += i18n.viewer_note(cat.get("lang", "vi"))
+    prompt += groups.block(cat, "script") + i18n.viewer_note(cat.get("lang", "vi"))
     res = analyzer.ask_claude(prompt, timeout=900)
     items = []
     for it in res.get("items", []):
@@ -235,7 +314,8 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
                 "topic": topic, "format": fmt, "minutes": minutes if fmt == "long" else None,
                 "series": str(it.get("series") or "").strip()[:60], "episode": it.get("episode") if it.get("series") else None,
                 "angle": str(it.get("angle", "")).strip()[:240], "reason": str(it.get("reason", "")).strip()[:320],
-                "next_hint": str(it.get("next_hint", "")).strip()[:200], "status": "planned", "slug": None}
+                "next_hint": str(it.get("next_hint", "")).strip()[:200], "status": "planned", "slug": None,
+                "keyword": str(it.get("keyword") or "").strip()[:80], "shorts_after": launch and fmt == "long"}
         near = dedupe.similar_titles(topic, tid)
         if near:
             item["dup"] = f"gần giống '{near[0][1][:60]}' ({near[0][2]:.0%})"
@@ -247,7 +327,7 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
                 b["dup"] = f"gần giống mục {a['id']} trong kế hoạch"
     items.sort(key=lambda x: x["publish"])
     link_series(items)
-    plan = {"category": tid, "created": datetime.now().isoformat(timespec="seconds"), "weeks": weeks,
+    plan = {"category": tid, "created": datetime.now().isoformat(timespec="seconds"), "weeks": weeks, "launch": launch,
             "approved": None, "series": res.get("series", []), "notes": str(res.get("notes", ""))[:600],
             "items": keep + items}
     save(tid, plan)
@@ -306,11 +386,15 @@ def to_md(plan: dict) -> str:
         lines += ["## Series", ""] + [f"- **{s.get('name')}**: {s.get('why', '')}" for s in plan["series"]] + [""]
     if plan.get("notes"):
         lines += [f"> {plan['notes']}", ""]
+    if plan.get("launch"):
+        lines += ["**Chế độ ra mắt kênh:** chủ đề theo từ khóa người xem đang tìm; mỗi video dài tự cắt 3 Shorts.", ""]
     lines += ["## Lịch", "", "| Ngày đăng | Video | Series | Lý do | Trạng thái |", "|---|---|---|---|---|"]
     for i in plan.get("items", []):
         fmt = f"dài {i['minutes']:g}′" if i["format"] == "long" and i.get("minutes") else ("Short" if i["format"] == "short" else "dài")
         ser = f"{i['series']} #{i['episode']}" if i.get("series") else ""
         warn = f" ⚠ {i['dup']}" if i.get("dup") else ""
+        warn += f" · từ khóa: *{i['keyword']}*" if i.get("keyword") else ""
+        warn += " · +3 Shorts" if i.get("shorts_after") else ""
         lines.append(f"| {R.slot_label(i['publish'])} | **{i['topic']}** ({fmt}){warn} | {ser} | {i.get('reason', '')} | "
                      f"{st.get(i.get('status'), i.get('status'))} |")
     return "\n".join(lines) + "\n"
@@ -359,8 +443,11 @@ def item_args(i: dict) -> list[str]:
     """Tham số pipeline cho một mục kế hoạch."""
     a = ["--format", i["format"]] + (["--minutes", f"{i['minutes']:g}"] if i["format"] == "long" and i.get("minutes") else [])
     a += ["--planned-slot", i["publish"], "--plan-item", i["id"]]
-    if i.get("angle"):
-        a += ["--angle", i["angle"]]
+    angle = i.get("angle", "") + (f" (từ khóa tìm kiếm chính: {i['keyword']})" if i.get("keyword") else "")
+    if angle.strip():
+        a += ["--angle", angle.strip()]
+    if i.get("shorts_after") and i["format"] == "long":
+        a += ["--shorts-after"]
     if i.get("series"):
         a += ["--series", i["series"], "--episode", str(i.get("episode") or 1)]
         if i.get("next_topic"):
@@ -374,6 +461,8 @@ def main() -> None:
     m = sub.add_parser("make")
     m.add_argument("category")
     m.add_argument("--weeks", type=int, default=4)
+    m.add_argument("--launch", action="store_true", help="kênh mới: chủ đề theo từ khóa đang được tìm, cắt Shorts")
+    m.add_argument("--prefer", choices=list(FMT_RULE), default="long", help="định dạng ưu tiên")
     for c in ("show", "approve"):
         sub.add_parser(c).add_argument("category")
     d = sub.add_parser("due")
@@ -381,7 +470,7 @@ def main() -> None:
     d.add_argument("--ahead", type=int, default=4)
     a = ap.parse_args()
     if a.cmd == "make":
-        print(to_md(make(a.category, a.weeks)))
+        print(to_md(make(a.category, a.weeks, launch=a.launch, prefer=a.prefer)))
     elif a.cmd == "show":
         print(to_md(load(a.category)) if load(a.category) else "Chưa có kế hoạch")
     elif a.cmd == "approve":

@@ -87,11 +87,14 @@ def taken_slots(cat: str) -> set[str]:
     return out
 
 
-def free_slots(cat: str, n: int = 6, now: datetime | None = None) -> list[str]:
-    """n khung giờ đăng sắp tới còn trống theo lịch của kênh (cách hiện tại ít nhất 2 giờ)."""
+def free_slots(cat: str, n: int = 6, now: datetime | None = None, kind: str = "long") -> list[str]:
+    """n khung giờ đăng sắp tới còn trống theo lịch của kênh (cách hiện tại ít nhất 2 giờ).
+    kind="short": dùng lịch Shorts riêng nếu kênh có (schedule.shorts), để Shorts không chiếm khung của video dài."""
     t = T.get(cat) or {}
     sch = T.schedule(t)
     tz = _tz(sch)
+    if kind == "short" and (sch.get("shorts") or {}).get("days"):
+        sch = {**sch, **sch["shorts"]}
     hh, mm = (int(x) for x in sch["time"].split(":"))
     now = (now or datetime.now(tz)).astimezone(tz)
     taken = taken_slots(cat)
@@ -105,6 +108,10 @@ def free_slots(cat: str, n: int = 6, now: datetime | None = None) -> list[str]:
                     break
         day += timedelta(days=1)
     return out
+
+
+def kind_of(meta: dict) -> str:
+    return "long" if meta.get("format") == "long" else "short"
 
 
 def planned_slot(job: Path, cat: str) -> str | None:
@@ -146,7 +153,7 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
         return "⛔ Video chưa gắn chủ đề chính."
     meta = meta_of(job)
     prev = meta.get("approval") or {}
-    slot = slot or prev.get("slot") or planned_slot(job, cat) or (free_slots(cat, 1) or [None])[0]  # duyệt lại: giữ giờ cũ
+    slot = slot or prev.get("slot") or planned_slot(job, cat) or (free_slots(cat, 1, kind=kind_of(meta)) or [None])[0]  # duyệt lại: giữ giờ cũ
     busy = prev.get("finalizing")
     if busy and (datetime.now() - datetime.fromisoformat(busy)).total_seconds() > 4 * 3600:
         busy = None  # cờ cũ (máy tắt giữa chừng): cho render lại

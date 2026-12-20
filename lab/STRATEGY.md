@@ -13,7 +13,7 @@ Chủ kênh chỉ **duyệt và đăng**. Kênh đủ điều kiện kiếm ti�
 | **Inauthentic content** (YPP, làm rõ tháng 7/2026): tắt kiếm tiền nội dung *rập khuôn/hàng loạt*, *gây khó chịu, kém thỏa mãn*, và *nhân vật AI nói về chủ đề nhạy cảm* (sức khỏe, tài chính, pháp lý). Vi phạm có thể bị tắt kiếm tiền **cả kênh**. | Không được "một khuôn đúc nhiều video". Không dựng "bác sĩ AI". Cần dấu ấn biên tập của người. | Mỗi video có kịch bản, ví dụ, góc nhìn riêng. Prompt cấm xưng bác sĩ. Bước **biên tập/kiểm chứng** riêng. Người duyệt cuối cùng (review.md). |
 | **Medical misinformation**: cấm nội dung trái khuyến cáo của cơ quan y tế (phòng bệnh, điều trị, phủ nhận). Vi phạm bị gậy cảnh cáo. | Ngách sức khỏe người cao tuổi là YMYL (ảnh hưởng sức khỏe, tiền bạc), phải bám khuyến cáo chính thống. | Prompt bắt theo WHO, Bộ Y tế, hội chuyên khoa; không chẩn đoán, không kê thuốc. Claude kiểm chứng lại, ghi nguồn vào mô tả, kèm câu miễn trừ. |
 | **Khai báo nội dung tổng hợp** (Altered or synthetic content). | Bắt buộc với hình, clip, giọng đọc AI. | `containsSyntheticMedia: true` khi đăng qua API. Nhãn "Hình ảnh minh họa tạo bằng AI" trong video. Mô tả ghi rõ có dùng AI. |
-| **Ngưỡng YPP**: 1.000 người đăng ký và 4.000 giờ xem công khai trong 12 tháng, hoặc 10 triệu lượt xem Shorts trong 90 ngày (mức phổ biến; có tin YouTube đã nâng ngưỡng, cần kiểm tra lại). | Ngách người cao tuổi hợp video dài, vì tích giờ xem nhanh. | Hỗ trợ video dài 16:9, có chương, thumbnail, phụ đề .srt. |
+| **Ngưỡng YPP** (kiểm tra trang chính thức 20/12/2026): đến 31/01/2027 là 1.000 người đăng ký + 4.000 giờ xem công khai/12 tháng hoặc 10 triệu lượt xem Shorts/90 ngày. **Kênh mới xin vào từ 01/02/2027: 1.000 người đăng ký + 8.000 giờ hoặc 20 triệu lượt xem Shorts**, và phải đăng đều (2 video dài hoặc 5 Shorts mỗi 90 ngày). Bậc đầu (hội viên, Super Thanks, Shopping) giữ 500 người đăng ký + 3.000 giờ hoặc 3 triệu lượt xem Shorts. | Kênh mới gần như chắc chắn xét theo ngưỡng mới. Video dài tích giờ xem nhanh hơn nhiều so với 20 triệu lượt xem Shorts. | Tab **Kiếm tiền** (`growth.py`, ngưỡng ở `ypp_rules.json`): tiến độ, ngày dự kiến đạt, gợi ý. Lịch nội dung có **chế độ ra mắt** (chủ đề theo từ khóa đang được tìm, mỗi video dài cắt 3 Shorts). |
 | **YouTube Shopping Affiliate** (Việt Nam là một trong 6 thị trường đầu tiên, liên kết Shopee). | Gắn sản phẩm Shopee vào video và nhận hoa hồng (cần đạt điều kiện chương trình). | Mỗi video gợi ý nhóm sản phẩm phù hợp và an toàn (`affiliate_ideas`). Người duyệt tự chọn sản phẩm và công khai link. |
 
 ## 2. Quy trình hiện tại
@@ -81,6 +81,12 @@ Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok
 - **Người dẫn chuyện cố định:** nhân vật hư cấu (vd "bác sĩ An", có nhãn AI) dựng từ ảnh chuẩn của bộ nhân vật, xuất hiện
   đầu/cuối video bằng clip Flow có lời thoại. Tốn 10-24 credit mỗi clip 8 giây; cần thử 1-2 clip xem tiếng Việt khớp môi
   thế nào trước. Không để nhân vật trông như bác sĩ thật hay đưa lời khuyên với tư cách chuyên gia.
+- **Nhiều rãnh âm thanh trong một video** (tiếng Việt + tiếng Anh...): xem xét lại khi có kênh thật chạy một thời gian.
+  Vướng chính: phụ đề, tiêu đề cảnh và thẻ thông tin đang **in cứng** vào hình bằng tiếng Việt, nên người nghe rãnh tiếng
+  Anh vẫn thấy chữ Việt. Ba hướng: (A) render thêm một bản "sạch" không chữ in, phụ đề đưa sang CC từng ngôn ngữ (mất phụ
+  đề karaoke, thẻ thông tin phải chuyển thành hình không chữ); (B) giữ cách hiện tại: mỗi ngôn ngữ một video riêng
+  (`localize.py`, đã có); (C) kết hợp: bản sạch cho rãnh phụ, bản chính giữ chữ in. Chưa kiểm chứng API YouTube có cho
+  tải rãnh âm thanh phụ hay chỉ làm trong YouTube Studio.
 
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"
 1. **Hàng đợi sản xuất ban đêm**: chọn 5-10 ý tưởng từ báo cáo ngách, tool chạy lần lượt qua đêm (Flow và render là

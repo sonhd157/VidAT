@@ -60,7 +60,9 @@ def expand(seeds: list[str], hl: str, per_seed: int) -> list[str]:
     out: list[str] = []
     for seed in seeds:
         found = suggest(seed, hl)
-        for suffix in (" cho người già", " tại nhà", " mỗi ngày", " như thế nào"):
+        sfx = (" for beginners", " how to", " tips", " explained") if hl == "en" else (" là gì", " như thế nào",
+                                                                                     " cho người mới", " mỗi ngày")
+        for suffix in sfx:
             if len(found) >= per_seed * 2:
                 break
             found += suggest(seed + suffix, hl)

@@ -264,10 +264,37 @@ số liệu kênh), câu hỏi người xem (tab Bình luận), ý tưởng ngá
 Video thuộc series: kịch bản biết là tập mấy, câu cuối mời xem tập sau; mô tả ghi tên series; danh sách phát = tên series.
 Ngày lễ âm lịch chỉ lấy từ bảng có sẵn trong `planner.py` (Tết 2027, 2028), không để Claude tự đoán ngày.
 
+**Chế độ ra mắt kênh mới** (ô tích cạnh Số tuần): tool lấy gợi ý tìm kiếm YouTube thật (từ ý tưởng báo cáo ngách của kênh,
+chưa có thì từ định hướng kênh), Claude chọn chủ đề người xem đang tìm, mỗi video một từ khóa chính khác nhau, một series trụ cột 4-5
+tập; mỗi video dài tự cắt 3 Shorts dẫn về video đó (`--shorts-after`). **Định dạng**: ưu tiên video dài / Shorts / cân
+bằng. Khi kênh đã có số liệu (tab Kiếm tiền), kế hoạch tự nghiêng về con đường gần đạt ngưỡng hơn.
+
+**Lịch Shorts riêng** (tab Chủ đề chính, dưới lịch đăng): chọn ngày và giờ đăng Shorts để Shorts cắt từ video dài không
+chiếm khung giờ của video dài. Bỏ trống thì Shorts dùng chung lịch.
+
 ```powershell
-.\venv\Scripts\python.exe planner.py make <id> --weeks 4
+.\venv\Scripts\python.exe planner.py make <id> --weeks 4 [--launch] [--prefer long|short|mix]
 .\venv\Scripts\python.exe planner.py approve <id>
 .\venv\Scripts\python.exe batch.py --from-plan --category <id> --max 2
+```
+
+## Tiến độ bật kiếm tiền (`growth.py`, tab Kiếm tiền)
+
+Kênh đang chọn còn cách điều kiện YouTube Partner Program bao xa: thanh tiến độ người đăng ký, giờ xem video dài 365 ngày,
+lượt xem Shorts 90 ngày; ngày dự kiến đạt theo tốc độ 28 ngày qua; gợi ý nên làm gì (con đường gần nhất, video kéo giờ
+xem nhất để làm phần 2, nhắc quy tắc đăng đều từ 2027).
+
+- Ngưỡng nằm ở `ypp_rules.json` (có ngày hiệu lực, link trang chính thức, ngày kiểm tra). YouTube đổi ngưỡng thì sửa file
+  này, không sửa mã. Kênh chưa vào chương trình và chưa kịp đủ người đăng ký trước 01/02/2027 được xét theo ngưỡng mới.
+- Lượt xem Shorts dùng cửa sổ trượt 90 ngày nên không cộng dồn: tool so tốc độ hiện tại với tốc độ cần (vd "cần 222.222
+  lượt/ngày, hiện 5.357").
+- Số liệu lấy qua YouTube Analytics theo loại nội dung (video dài/Shorts) và là **ước tính**: YouTube chỉ tính giờ xem của
+  video công khai, không tính quảng cáo. Số chính xác xem ở YouTube Studio, mục Kiếm tiền.
+- Lịch sử lưu ở `topics/<id>/growth.json`. Hàng đợi qua đêm tự cập nhật mỗi 7 ngày.
+
+```powershell
+.\venv\Scripts\python.exe growth.py update <id>   # lấy số liệu + in báo cáo
+.\venv\Scripts\python.exe growth.py show <id>
 ```
 
 ## Bản tiếng Anh cho kênh quốc tế (`localize.py`)
