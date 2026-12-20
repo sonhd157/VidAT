@@ -44,6 +44,8 @@ class NeedSetup(RuntimeError):
     pass
 
 
+AUTH_SCOPES: list[str] | None = None  # auth --min: chỉ 2 quyền cốt lõi (đăng + đọc kênh) để tìm nguyên nhân lỗi 400
+AUTH_PROMPT = "select_account consent"
 OPEN_BROWSER = True  # auth --no-browser: chỉ in link, bạn tự dán vào trình duyệt/cửa sổ ẩn danh bạn chọn
 
 
@@ -69,11 +71,11 @@ def credentials(tid: str, interactive: bool = False):
         raise NeedSetup(f"Thiếu {CLIENT_SECRET.name}. Xem README mục 'Đăng YouTube' để tạo OAuth client.")
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET), SCOPES)
+    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET), AUTH_SCOPES or SCOPES)
     creds = flow.run_local_server(host="127.0.0.1", port=0, open_browser=OPEN_BROWSER,
                                   authorization_prompt_message="Mở trình duyệt để cấp quyền: {url}",
                                   success_message="Đã kết nối YouTube. Có thể đóng tab này.", timeout_seconds=300,
-                                  prompt="select_account consent")
+                                  prompt=AUTH_PROMPT)
     TOKEN.write_text(creds.to_json(), encoding="utf-8")
     return creds
 
@@ -330,6 +332,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     au = sub.add_parser("auth")
     au.add_argument("category")
+    au.add_argument("--min", action="store_true", help="chỉ xin 2 quyền cốt lõi (đăng video, đọc kênh); dùng khi Google báo lỗi 400")
     au.add_argument("--no-browser", action="store_true", help="không tự mở trình duyệt, chỉ in link để bạn dán vào trình duyệt tự chọn")
     sub.add_parser("status").add_argument("category")
     up = sub.add_parser("upload")
@@ -343,7 +346,11 @@ def main() -> None:
     try:
         if a.cmd == "auth":
             global OPEN_BROWSER
+            global AUTH_SCOPES, AUTH_PROMPT
             OPEN_BROWSER = not a.no_browser
+            if a.min:
+                AUTH_SCOPES, AUTH_PROMPT = SCOPES[:2], "consent"
+                log("Chế độ --min: chỉ xin quyền đăng video và đọc kênh (chưa có số liệu Analytics/phụ đề; kết nối lại đầy đủ sau).")
             try:
                 connect(a.category)
             except (NeedSetup, SystemExit):
