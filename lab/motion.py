@@ -54,9 +54,63 @@ def _short(x, n: int = 60) -> str:
     return re.sub(r"\s+", " ", str(x or "")).strip()[:n]
 
 
+UNITS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+         "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+         "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+         "eighty": 80, "ninety": 90, "half": 0, "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "tenth": 10}
+SCALE = {"hundred": 100, "thousand": 1000, "million": 10 ** 6, "billion": 10 ** 9, "trillion": 10 ** 12}
+
+
+def spoken_numbers(text: str) -> set[int]:
+    """Số viết bằng chữ tiếng Anh trong lời đọc ("twenty-five", "ten thousand", "nineteen twenty-nine", "twenty-two hundred")
+    -> tập giá trị số (cả dạng năm, cả dạng ghép), để đối chiếu với chữ số trong mẫu đồ họa."""
+    out: set[int] = set()
+    for seg in re.split(r"[,.;:!?()\"“”]+|\s[—–]\s", text.lower().replace("-", " ")):  # số không nối qua dấu câu
+        out |= _spoken_run(re.findall(r"[a-z]+", seg))
+    for v in list(out):
+        if v >= 1000:
+            out.update({v // 1000, v // 10 ** 6})
+    return out
+
+
+def _spoken_run(toks: list[str]) -> set[int]:
+    out: set[int] = set()
+    i = 0
+    while i < len(toks):
+        if toks[i] not in UNITS and toks[i] not in SCALE:
+            i += 1
+            continue
+        j = i
+        while j < len(toks) and (toks[j] in UNITS or toks[j] in SCALE or (toks[j] == "and" and j + 1 < len(toks)
+                                                                       and (toks[j + 1] in UNITS or toks[j + 1] in SCALE))):
+            j += 1
+        run = [t for t in toks[i:j] if t != "and"]
+        total = cur = 0
+        for t in run:
+            if t in UNITS:
+                cur += UNITS[t]
+                out.add(UNITS[t])
+            else:
+                s = SCALE[t]
+                if s == 100:
+                    cur = max(cur, 1) * 100
+                else:
+                    total += max(cur, 1) * s
+                    cur = 0
+                    out.add(s)
+            out.add(total + cur)
+        # năm / số ghép kiểu "nineteen twenty-nine" (19|29), "twenty twenty-six", "twenty-two hundred"
+        vals = [UNITS[t] for t in run if t in UNITS]
+        if 2 <= len(vals) <= 4 and run[0] in UNITS and 10 <= UNITS[run[0]] <= 20 and "hundred" not in run:
+            out.add(UNITS[run[0]] * 100 + sum(vals[1:]))
+        i = j
+    return out
+
+
 def _digits_ok(m: dict, text: str) -> bool:
-    """Mọi cụm chữ số trong mẫu phải xuất hiện trong lời đọc (chống bịa số)."""
+    """Mọi cụm chữ số trong mẫu phải xuất hiện trong lời đọc (chữ số hoặc số viết bằng chữ): chống bịa số."""
     have = set(re.findall(r"\d+", text.replace(".", "").replace(",", "")))
+    have |= {str(v) for v in spoken_numbers(text)}
     blob = json.dumps({k: v for k, v in m.items() if k not in ("type", "bg")}, ensure_ascii=False)
     for d in re.findall(r"\d+(?:[.,]\d+)?", blob):
         if d.replace(".", "").replace(",", "") not in have:

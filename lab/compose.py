@@ -62,7 +62,7 @@ def clean_card(c) -> dict | None:
     return out
 
 
-def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi") -> str:
+def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi", lower: bool = False) -> str:
     """Thẻ đồ họa (card trong kịch bản) và cảnh đồ họa chuyển động (mg của motion.py) dùng chung khung này."""
     from i18n import t as tr
 
@@ -124,6 +124,8 @@ def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: st
             or len(c.get("title", "")) > 24:
         center += " dense"  # nhiều ý / tiêu đề dài: chữ nhỏ hơn để không chạm vùng phụ đề
     bg = f' bg{int(c.get("bg", 0)) % 4}'
+    if lower:
+        center += " lower"  # cảnh có thẻ chương ở trên: hạ khung thẻ xuống để không đè nhau
     return (f'<div id="a{i}" class="bg card{bg} clip" style="z-index:{z};opacity:0" data-start="{s}" data-duration="{md}" '
             f'data-track-index="{track}"><div class="cglow"></div><div class="cpanel{center}">{title}{inner}</div></div>')
 
@@ -179,7 +181,7 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
         js.append(f"tl.fromTo('#a{i}u', {{scaleX:0}}, {{scaleX:1, duration:0.5, ease:'power2.out'}}, {s + 0.6:.3f});")
         if c.get("sub"):
             js.append(f"tl.fromTo('#a{i}t', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.5, ease:'power2.out'}}, {s + 0.9:.3f});")
-        js.append(f"tl.fromTo('#a{i}m', {{letterSpacing:'0em'}}, {{letterSpacing:'0.03em', duration:{max(1.0, md - 0.8):.2f}, ease:'none'}}, {s + 0.75:.3f});")
+        js.append(f"tl.fromTo('#a{i}m', {{scale:1}}, {{scale:1.04, duration:{max(1.0, md - 0.8):.2f}, ease:'none'}}, {s + 0.75:.3f});")
         return js
     if t == "compare":
         ids = [f"#a{i}xdo{k}" for k in range(len(c["do"]))] + [f"#a{i}xdont{k}" for k in range(len(c["dont"]))]
@@ -340,7 +342,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
         if kind == "card":
             cd = sc.get("card") or sc.get("mg")
-            html.append(card_html(i, cd, s, md, track, 41, script.get("lang", "vi")))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+            html.append(card_html(i, cd, s, md, track, 41, script.get("lang", "vi"),
+                                  lower=bool(long and i > 0 and (sc.get("chapter") or "").strip())))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
             js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
             if not last:
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
@@ -404,7 +407,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         if long and chap and i > 0:
             chap_no += 1
             cd = round(min(3.6, max(1.6, (nxt if not last else total) - s - 0.3)), 3)
-            html.append(f'<div id="ch{i}" class="chap clip" data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
+            html.append(f'<div id="ch{i}" class="chap clip"{" style=\"top:20px\"" if kind == "card" else ""} data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
                         f'<span class="cn">{__import__("i18n").t(script.get("lang", "vi"), "part")} {chap_no}</span><span class="ctitle">{esc(chap)}</span></div>')
             js.append(f"tl.fromTo('#ch{i}', {{xPercent:-115, opacity:0}}, {{xPercent:0, opacity:1, duration:0.6, "
                       f"ease:'power3.out'}}, {s + 0.2:.3f});")
@@ -697,6 +700,8 @@ LANDSCAPE_CSS = """
       .card .chd { font-size:54px; } .card .cit { font-size:48px; }
       .card .cval { font-size:220px; } .card .clab { font-size:58px; max-width:1300px; } .card .csrc { font-size:30px; }
       .card .cpanel.center { left:120px; width:1680px; top:90px; height:660px; }
+      .card .cpanel.lower:not(.center) { top:250px; }  /* thẻ chương nằm ở y 20-210 */
+      .card .cpanel.lower.center { top:260px; height:520px; }
       .card .kln { font-size:104px; } .card .qmark { font-size:220px; height:130px; } .card .qtx { font-size:68px; max-width:1400px; }
       .card .qby { font-size:42px; } .card .qbig { font-size:300px; } .card .mques .qtx { font-size:76px; }
       .card .kword { font-size:150px; } .card .kline { width:220px; } .card .ksub { font-size:56px; max-width:1300px; }

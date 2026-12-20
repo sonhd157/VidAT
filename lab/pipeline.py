@@ -1639,8 +1639,8 @@ def remember_opts(job: Path, args, ap) -> None:
     for k in PERSIST:
         if k in saved and getattr(args, k) == ap.get_default(k):
             setattr(args, k, saved[k])
-    if args.format == "long" and args.rate == "+0%":
-        args.rate = "-10%"
+    if args.format == "long" and args.rate == "+0%" and __import__("groups").senior(T.get(getattr(args, "category", None) or T.job_category(job))):
+        args.rate = "-10%"  # chỉ kênh khán giả lớn tuổi đọc chậm hơn
     d["opts"] = {k: getattr(args, k) for k in PERSIST}
     f.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
