@@ -283,6 +283,69 @@ Ngày lễ âm lịch chỉ lấy từ bảng có sẵn trong `planner.py` (Tế
 Kênh tiếng Anh cũng lập được lịch nội dung (mùa vụ và ngày lễ Mỹ/Anh: Mother's Day, Thanksgiving, Grandparents Day...).
 Thị trường tiếng Anh cạnh tranh hơn và YouTube xem xét nội dung sức khỏe kỹ hơn: bạn cần tự nghe/đọc duyệt bản tiếng Anh.
 
+## Độ thân thiện quảng cáo (bước ads)
+
+Sau bước meta, Claude đối chiếu tiêu đề, chữ thumbnail, mô tả, tags, bình luận ghim và lời đọc với các nhóm nội dung mà
+YouTube giới hạn quảng cáo (hứa chữa bệnh, giật tít gây sợ hãi, mô tả chấn thương đồ họa, từ ngữ thô hay gợi dục, miệt
+thị, khai thác sự kiện nhạy cảm...).
+- Tiêu đề, mô tả, tags, bình luận ghim, chữ thumbnail: tự sửa (thumbnail được dựng lại).
+- Lời đọc rủi ro CAO: tự sửa câu đó trong kịch bản rồi đọc lại và dựng lại từ bước giọng đọc (một lần).
+- Còn rủi ro CAO thì nút **Duyệt** bị chặn; chỗ rủi ro vừa vào danh sách kiểm (`ads.md`).
+- Tab Duyệt có mục **Độ thân thiện quảng cáo** và nút **Kiểm tra quảng cáo (tự sửa)** (cũng dùng cho video làm trước đó).
+- Bước biên tập (review) cũng được dặn viết thân thiện quảng cáo từ đầu, để ít phải sửa sau.
+Đây là đánh giá của Claude dựa trên chính sách YouTube, không phải kết quả của YouTube; biểu tượng kiếm tiền thật xem ở
+YouTube Studio. Bỏ qua bằng `--no-ads`.
+
+## Tối ưu sau khi đăng (`optimize.py`, tab Tối ưu)
+
+- **Mốc 48 giờ** (video dài): CTR thumbnail thấp hơn 85% mức thường của kênh -> Claude đề xuất 3 cặp tiêu đề + thumbnail
+  mới (dựng sẵn ảnh). Chưa đủ 300 lượt hiển thị thì chờ, quá 96 giờ thì thôi.
+- **Mốc 7 ngày**: giữ chân người xem (% xem trung bình) cao hơn mức thường 10% trở lên -> đề xuất 2 chủ đề "phần 2"
+  (bấm để thêm vào lịch nội dung) và cắt 3 Shorts (video dài chưa có Short).
+- Mức thường = trung vị các video khác cùng định dạng của kênh; kênh chưa đủ 2 video thì dùng ngưỡng tham khảo trong
+  `ops.json` (`opt_ctr_floor` 4, `opt_avp_long` 35, `opt_avp_short` 70). Đây là ngưỡng giả định, chỉnh theo kênh của bạn.
+- Tool không tự đổi gì trên YouTube: bạn chọn ở tab **Tối ưu** rồi bấm **Đổi trên YouTube** (đổi tiêu đề qua API, đặt
+  thumbnail mới; lịch sử đổi lưu trong `meta.json` `opt_history`).
+- Hàng đợi theo lịch (`--from-plan`) tự kiểm tra mỗi lần chạy và báo về điện thoại khi có đề xuất.
+```powershell
+.\venv\Scripts\python.exe optimize.py run --category <id>
+```
+
+## Dọn dự án (`cleanup.py`)
+
+Chỉ dọn trong thư mục `lab\` (không đụng file ngoài, kể cả bộ nhớ đệm Docker hay Gradio):
+- Video đã đăng: xóa ngay file dựng trung gian (`project`, `qa`, `flow-debug`).
+- Video đã đăng **từ 8 ngày** (mốc tối ưu 7 ngày + 1): xóa hẳn MP4, ảnh, clip, âm thanh, thumbnail; chỉ giữ hồ sơ chữ
+  (`*.json`, `*.md`, `*.srt`, vài KB) để chống trùng, học từ số liệu, trả lời bình luận, cắt Shorts, lập kế hoạch vẫn
+  chạy. Sau đó không làm bản tiếng Anh từ video này được nữa (cần ảnh gốc).
+- Video làm dở (không ra MP4) mà 8 ngày không ai đụng tới: xóa cả thư mục.
+- Video chờ duyệt / cần sửa / đã duyệt chưa đăng: không bao giờ tự xóa.
+- Nhật ký hàng đợi cũ hơn 8 ngày; `app.log` quá 5 MB thì giữ 1 MB cuối.
+Hàng đợi theo lịch tự dọn mỗi lần chạy; trên giao diện: **Cài đặt → Dọn dự án và tốc độ render** (Xem trước / Dọn ngay).
+```powershell
+.\venv\Scripts\python.exe cleanup.py            # xem trước
+.\venv\Scripts\python.exe cleanup.py --apply    # dọn thật
+```
+
+## Tốc độ render
+
+Docker Desktop chỉ có khoảng 7 GB RAM nên HyperFrames tự chọn rất ít luồng. Tool giờ render với 4 luồng (chỉnh ở **Cài
+đặt → Dọn dự án và tốc độ render**, hoặc `ops.json` `render_workers`); đo trên máy này video 4 phút 50 giây: 36 phút 49 giây -> 12 phút 44 giây.
+Video dài hơn khoảng 3 phút được render từng đoạn 2,5 phút rồi ghép (không mã hóa lại hình, gắn nguyên bản âm thanh chủ),
+để ổ tạm chỉ phải chứa khung hình của một đoạn.
+
+## Bộ nhân vật theo kênh (`cast.py`)
+
+Mỗi kênh có bộ ảnh chuẩn nhân vật riêng, không dùng chung giữa các kênh:
+1. Tab **Chủ đề chính → Bản sắc kênh**: viết phong cách + dàn nhân vật, **Lưu bản sắc kênh**, rồi **Tạo ảnh nhân vật**.
+   Claude tách từng nhân vật, Flow vẽ mỗi người một ảnh chuẩn trong dự án Flow riêng tên `VidAT cast <id chủ đề>`; bản sao
+   lưu ở `topics\<id>\cast\`.
+2. Xem ảnh; nhân vật chưa ưng thì tích tên và bấm **Tạo ảnh nhân vật** lại; ưng thì **Duyệt bộ nhân vật**.
+3. Từ đó, mỗi ảnh cảnh có nhắc tên nhân vật được gắn ảnh chuẩn của đúng kênh đó làm tham chiếu (mục "Add ingredients"
+   của Flow, lấy từ dự án nhân vật, không tải file lên), và bước kiểm tra hình so ảnh cảnh với ảnh chuẩn: khác rõ
+   (tuổi, tóc, kính, trang phục) là lỗi nặng, tự tạo lại.
+Hiện chỉ áp dụng cho ảnh; clip video vẫn giữ nhân vật bằng mô tả chữ.
+
 ## Phân tích kênh / website
 
 ```powershell

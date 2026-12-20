@@ -27,6 +27,8 @@ Tiêu chí:
 - "major" (lỗi nặng) CHỈ khi: người xem bình thường nhận ra ngay ở tốc độ xem thường (tay/ngón dị dạng rõ, mặt méo, người
   thừa/thiếu chi, chữ lạ to dễ thấy), HOẶC hình không khớp/ngược nghĩa lời đọc, HOẶC hành động/đồ vật không an toàn cho
   người cao tuổi hay sai về y khoa, HOẶC có logo/thương hiệu/chữ ký lạ (KHÔNG tính dấu ✦ hay chữ "Veo" nhỏ ở góc dưới phải: tool tự che/cắt).
+- Cảnh có ghi "nhân vật chuẩn": đọc thêm file ảnh chuẩn đó; nhân vật trong hình KHÁC rõ ảnh chuẩn (tuổi, kiểu/màu tóc,
+  kính, trang phục, nét mặt) -> "major" và ghi rõ khác ở đâu; fix_prompt mô tả lại đúng ngoại hình chuẩn.
 - "minor": lỗi chỉ thấy khi soi kỹ. "ok": không có gì đáng kể.
 - Với lỗi nặng ở ẢNH: viết "fix_prompt" tiếng Anh = prompt mới đầy đủ (giữ phong cách, nhân vật, bố cục) đã tránh lỗi đó
   (vd tay để ngoài khung hoặc cầm vật, không có chữ, thêm tay vịn...).
@@ -69,6 +71,12 @@ def _preview(src: Path, kind: str, dst: Path, run) -> bool:
 
 
 def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
+    def _refs(prompt: str) -> tuple:
+        import cast as C
+
+        proj, refs = C.refs_for((category or {}).get("id"), prompt)
+        return (refs, proj)
+
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     if getattr(args, "no_qa", False):
         log("Bỏ qua kiểm tra hình (--no-qa)")
@@ -84,9 +92,15 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
     chan = category["name"] if category else "của tôi"
     audience = (category or {}).get("desc") or "người xem phổ thông"
 
+    import cast as C
+
+    tid = (category or {}).get("id")
+
     def check(items: list[tuple[int, str, Path]]) -> dict[str, dict]:
         prev_dir = job / "qa"
         prev_dir.mkdir(exist_ok=True)
+        for f in C.ref_images(tid, " ".join(sc.get("image_prompt", "") for sc in script["scenes"])):
+            shutil.copy(f, prev_dir / f"ref-{f.name}")  # ảnh chuẩn nhân vật CỦA KÊNH NÀY để so
         got: dict[str, dict] = {}
         for b in range(0, len(items), BATCH):
             part = items[b:b + BATCH]
@@ -96,14 +110,16 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
                 if not _preview(p, kind, prev_dir / name, run):
                     continue
                 sc = script["scenes"][i - 1] if i else {"text": "(thumbnail của video: " + script.get("title", "") + ")"}
-                lines.append(f"- Cảnh {i} ({'clip' if kind == 'clip' else 'ảnh'}): file `{name}` | lời đọc: {sc['text'][:300]}")
+                refs = [f"`ref-{f.name}`" for f in C.ref_images(tid, sc.get("image_prompt", "") or sc.get("flow_prompt", ""))]
+                lines.append(f"- Cảnh {i} ({'clip' if kind == 'clip' else 'ảnh'}): file `{name}` | lời đọc: {sc['text'][:300]}"
+                             + (f" | nhân vật chuẩn: {', '.join(refs)}" if refs else ""))
             if not lines:
                 continue
             prompt = PROMPT.format(channel=chan, audience=audience[:300], secs=secs, items="\n".join(lines))
             res = None
             for attempt in (1, 2):
                 __import__('usage').note(claude_calls=1)
-                r = run(["claude", "-p", "--no-session-persistence", "--max-turns", str(len(lines) + 4),
+                r = run(["claude", "-p", "--no-session-persistence", "--max-turns", str(len(lines) + 8),
                          "--tools", "Read", "--allowedTools", "Read"], cwd=prev_dir, timeout=1200, input=prompt)
                 try:
                     res = extract_json(r.stdout)
@@ -146,13 +162,13 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
                     tmp = p.with_name(p.stem + ".new.jpg")
                     try:
                         try:
-                            fs.make_image(f"{style} {fix}".strip(), tmp)
+                            fs.make_image(f"{style} {fix}".strip(), tmp, *_refs(fix))
                         except (FlowNeedsUser, FlowQuotaError):
                             raise
                         except Exception as e1:  # noqa: BLE001
                             log(f"  cảnh {i}: lần 1 lỗi ({str(e1).splitlines()[0]}), thử lại")
                             fs.back_to_project()
-                            fs.make_image(f"{style} {fix}".strip(), tmp)
+                            fs.make_image(f"{style} {fix}".strip(), tmp, *_refs(fix))
                         bak = job / "qa" / f"rejected-{p.name}"
                         shutil.move(str(p), bak)
                         shutil.move(str(tmp), p.with_suffix(".jpg"))

@@ -58,6 +58,7 @@ class FlowSession:
         self.video_model = video_model  # Veo 3.1 - Lite: 10 credit/clip 8s; Omni 1.2 Flash: 24 credit
         self.budget = budget  # tổng credit tối đa cho cả phiên (None = không giới hạn tổng)
         self.spent = 0
+        self.last_title = ""
 
     # ------------------------------------------------------------ lifecycle
     def __enter__(self):
@@ -216,16 +217,101 @@ class FlowSession:
             self.page.wait_for_timeout(3000)
         raise FlowError(f"Quá {timeout_s}s chưa xong")
 
+    def rename_project(self, name: str) -> None:
+        p = self.page
+        p.get_by_role("button", name=re.compile("More options for the project", re.I)).click()
+        p.wait_for_timeout(800)
+        p.get_by_role("menuitem", name=re.compile("Rename", re.I)).first.click()
+        p.wait_for_timeout(800)
+        box = p.locator("input:focus, [contenteditable=true]:focus").first
+        if not box.count():
+            box = p.get_by_role("textbox").first
+        box.fill(name)
+        p.keyboard.press("Enter")
+        p.wait_for_timeout(1500)
+        log(f"Đổi tên dự án: {name}")
+
+    def attach_refs(self, project_name: str, titles: list[str]) -> int:
+        """Gắn ảnh tham chiếu (lấy từ dự án Flow khác, không tải file lên) vào ô prompt. Trả số ảnh gắn được."""
+        p = self.page
+        n = 0
+        for title in titles:
+            p.get_by_role("button", name=re.compile("Add ingredients", re.I)).first.click()
+            p.wait_for_timeout(1500)
+            p.get_by_role("combobox", name=re.compile("Select project", re.I)).click()
+            p.wait_for_timeout(1000)
+            opt = p.get_by_role("option", name=project_name, exact=True)
+            if not opt.count():
+                p.keyboard.press("Escape")
+                raise FlowError(f"Không thấy dự án nhân vật '{project_name}' trong Flow")
+            opt.first.click()
+            p.wait_for_timeout(3500)
+            row = p.get_by_text(title[:40], exact=False)
+            if not row.count():  # danh sách dài: tìm theo tên
+                search = p.get_by_placeholder(re.compile("Search assets", re.I))
+                if search.count():
+                    search.first.fill(title[:30])
+                    p.wait_for_timeout(2500)
+                    row = p.get_by_text(title[:40], exact=False)
+            if not row.count():
+                p.keyboard.press("Escape")
+                p.wait_for_timeout(600)
+                log(f"  không thấy ảnh nhân vật '{title[:40]}' trong dự án nhân vật")
+                continue
+            row.first.click()
+            p.wait_for_timeout(1000)
+            p.get_by_role("button", name=re.compile("Add to prompt", re.I)).click()
+            p.wait_for_timeout(1500)
+            n += 1
+        return n
+
+    def newest_title(self, project_name: str | None = None) -> str:
+        """Tên ảnh mới nhất của dự án (đọc trong bảng 'Add ingredients', sắp xếp Recent)."""
+        p = self.page
+        p.get_by_role("button", name=re.compile("Add ingredients", re.I)).first.click()
+        p.wait_for_timeout(1500)
+        try:
+            if project_name:
+                p.get_by_role("combobox", name=re.compile("Select project", re.I)).click()
+                p.wait_for_timeout(800)
+                p.get_by_role("option", name=project_name, exact=True).first.click()
+            p.wait_for_timeout(3500)
+            t = p.evaluate("""() => {
+                const rows = [...document.querySelectorAll('*')].filter(e => e.offsetParent && e.querySelector('img')
+                    && /\\n(Image)$/.test((e.innerText || '').trim()) && (e.innerText || '').trim().split('\\n').length === 2);
+                return rows.length ? rows[0].innerText.trim().split('\\n')[0] : '';
+            }""")
+        finally:
+            p.keyboard.press("Escape")
+            p.wait_for_timeout(600)
+        return (t or "").strip()
+
+    def _title_of(self, src: str) -> str:
+        """Tên Flow tự đặt cho ảnh vừa tạo (alt 'Preview of ...' của ô ảnh) để sau này tìm lại trong bảng chọn."""
+        alt = self.page.evaluate(
+            "s => { const k = s.split('=')[0]; const i = [...document.images].find(x => (x.currentSrc||x.src||'')"
+            ".startsWith(k) && x.alt && !/^Tile/.test(x.alt)); return i ? i.alt : ''; }", src) or ""
+        return re.sub(r"^Preview of\s+", "", alt).rstrip("…").strip()
+
     # ------------------------------------------------------------ public
-    def make_image(self, prompt: str, out: Path) -> Path:
+    def make_image(self, prompt: str, out: Path, refs: list[str] | None = None, ref_project: str | None = None) -> Path:
         credits = self._settings("Image")
         if credits > self.max_credits:
             raise FlowBudgetError(f"Ảnh tốn {credits} credit > giới hạn {self.max_credits}")
+        if refs and ref_project:
+            try:
+                got = self.attach_refs(ref_project, refs)
+                log(f"  gắn {got}/{len(refs)} ảnh nhân vật tham chiếu")
+            except Exception as e:  # noqa: BLE001
+                log(f"  không gắn được ảnh nhân vật ({str(e).splitlines()[0][:100]}), tạo ảnh không tham chiếu")
+                self.back_to_project()
+                self._settings("Image")
         before = self._tile_srcs(TILE_IMG)
         log(f"Tạo ảnh ({credits} credit) -> {out.name}")
         self._submit(prompt)
         self.spent += credits
         src = self._wait_new(TILE_IMG, before, timeout_s=240)
+        self.last_title = self._title_of(src).rstrip("…").strip()
         # =s1920-rj: JPEG cạnh dài 1920 (1080x1920 dọc / 1920x1080 ngang)
         r = self.ctx.request.get(src.split("=")[0] + "=s1920-rj")
         if not r.ok or len(r.body()) < 10_000:

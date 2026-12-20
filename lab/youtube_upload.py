@@ -254,6 +254,38 @@ def upload(slug: str, privacy: str = "private", publish_at: str | None = None, c
     return info
 
 
+def update_title_thumb(slug: str, title: str, thumb: Path | None) -> str:
+    """Đổi tiêu đề (và thumbnail nếu có) của video đã đăng; chỉ trên đúng kênh của chủ đề. Ghi lịch sử vào meta.json."""
+    from googleapiclient.http import MediaFileUpload
+
+    job = JOBS / slug
+    meta_file = job / "meta.json"
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    vid = meta.get("youtube", {}).get("id")
+    if not vid:
+        raise SystemExit("Video chưa đăng")
+    yt, cat, ch_title = bound_service(T.job_category(job))
+    items = yt.videos().list(part="snippet", id=vid).execute().get("items", [])
+    if not items:
+        raise SystemExit("Không tìm thấy video trên kênh (đã bị xóa?)")
+    sn = items[0]["snippet"]
+    old = sn.get("title", "")
+    body = {"id": vid, "snippet": {k: sn[k] for k in ("title", "description", "categoryId", "tags", "defaultLanguage",
+                                                       "defaultAudioLanguage") if k in sn}}
+    body["snippet"]["title"] = title[:100]
+    yt.videos().update(part="snippet", body=body).execute()
+    done = [f"tiêu đề: '{old}' -> '{title}'"]
+    if thumb:
+        yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg")).execute()
+        done.append("thumbnail mới")
+    meta.setdefault("opt_history", []).append({"at": datetime.now().isoformat(timespec="seconds"), "old_title": old,
+                                               "title": title, "thumb": thumb.name if thumb else None})
+    meta["title"] = title
+    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"Kênh {ch_title}: đã đổi " + ", ".join(done))
+    return "Đã đổi " + ", ".join(done)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Đăng video lên YouTube (API chính thức)")
     sub = ap.add_subparsers(dest="cmd", required=True)

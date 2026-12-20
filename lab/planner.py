@@ -256,6 +256,31 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
     return plan
 
 
+def add_item(tid: str, topic: str, fmt: str = "long", minutes: float | None = 8, reason: str = "",
+             series: str = "", angle: str = "") -> dict:
+    """Thêm một mục vào lịch (vd 'phần 2' của video thắng) ở khung giờ trống gần nhất. Kế hoạch đã duyệt thì mục
+    này được sản xuất như các mục khác; chưa duyệt thì chờ duyệt cùng kế hoạch."""
+    import review_desk as R
+
+    plan = load(tid) or {"category": tid, "created": datetime.now().isoformat(timespec="seconds"), "weeks": 0,
+                         "approved": None, "series": [], "notes": "", "items": []}
+    used = {i["publish"][:16] for i in plan["items"] if i.get("status") != "skipped"}
+    slot = next((x for x in R.free_slots(tid, 30) if x[:16] not in used), None)
+    if not slot:
+        raise ValueError("Không còn khung giờ đăng trống trong 30 khung tới")
+    fmt = "short" if fmt.startswith("short") else "long"
+    item = {"id": f"p{datetime.fromisoformat(slot):%m%d}-{len(plan['items']) + 1:02d}", "publish": slot,
+            "produce_by": (datetime.fromisoformat(slot) - timedelta(days=LEAD_DAYS)).date().isoformat(),
+            "topic": topic.strip()[:200], "format": fmt, "minutes": (minutes or 8) if fmt == "long" else None,
+            "series": series.strip()[:60], "episode": None, "angle": angle.strip()[:240], "reason": reason.strip()[:320],
+            "next_hint": "", "status": "planned", "slug": None, "added": "tối ưu sau đăng"}
+    plan["items"].append(item)
+    plan["items"].sort(key=lambda x: x["publish"])
+    link_series([i for i in plan["items"] if i["status"] != "skipped"])
+    save(tid, plan)
+    return item
+
+
 def link_series(items: list[dict]) -> None:
     """Đánh lại số tập theo thứ tự ngày đăng; tập sau biết tên tập trước (cuối video nhắc xem tiếp)."""
     by: dict[str, list[dict]] = {}

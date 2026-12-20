@@ -322,6 +322,193 @@ def run_pipeline(cmd: list[str], slug: str):
         yield ("\n".join(log[-400:]), f"⏳ {stage}…" if stage else "⏳ Đang chạy…", None, "", "", "", "")
 
 
+# ---------------------------------------------------------------- quảng cáo, tối ưu sau đăng, dọn dự án, nhân vật
+def ads_view(slug):
+    if not slug:
+        return ""
+    f = JOBS / slug / "ads.md"
+    if not f.exists():
+        return "_Chưa kiểm tra độ thân thiện quảng cáo (video làm trước khi có tính năng này). Bấm nút bên dưới._"
+    return f.read_text(encoding="utf-8")
+
+
+def ads_recheck(slug):
+    if not slug:
+        yield "", "Chọn một video."
+        return
+    log = []
+    for line in stream([str(PY), "-u", "pipeline.py", "--slug", slug, "--only-stage", "ads"]):
+        if line.startswith("__EXIT__"):
+            a = json.loads((JOBS / slug / "job.json").read_text(encoding="utf-8")).get("ads", {}) \
+                if (JOBS / slug / "job.json").exists() else {}
+            ok = line == "__EXIT__0"
+            yield "\n".join(log), (f"✅ Kiểm tra quảng cáo xong: rủi ro còn lại **{a.get('level', '?')}**" if ok
+                                   else "❌ Kiểm tra quảng cáo lỗi, xem tiến trình")
+            return
+        log.append(line)
+        yield "\n".join(log[-200:]), "⏳ Đang kiểm tra quảng cáo (lời đọc phải sửa thì tự đọc lại và dựng lại)…"
+
+
+def opt_view(cat):
+    import optimize
+
+    rows = optimize.pending(cat)
+    h48 = [r for r in rows if r["kind"] == "h48"]
+    d7 = [r for r in rows if r["kind"] == "d7"]
+    md, gal, ch48, chd7 = [], [], [], []
+    for r in h48:
+        md.append(f"\n**{r['title']}**: CTR {r['ctr']:.1f}% < mức thường {r['base']:.1f}% ({r['base_src']}), "
+                  f"{r.get('impressions', 0):.0f} lượt hiển thị.")
+        for k, o in enumerate(r.get("options", []), 1):
+            md.append(f"  - Đề xuất {k}: **{o['title']}** · chữ thumbnail \"{o['thumb_text']}\" · _{o.get('why', '').strip()}_")
+            ch48.append((f"{r['title'][:40]} → {k}. {o['title'][:70]}", f"{r['slug']}|{k}"))
+            if o.get("thumb") and (JOBS / r["slug"] / o["thumb"]).exists():
+                gal.append((str(JOBS / r["slug"] / o["thumb"]), f"Đề xuất {k}: {o['thumb_text']}"))
+    for r in d7:
+        md.append(f"\n**{r['title']}**: giữ chân tốt, xem trung bình {r['avp']:.0f}% (mức thường {r['base']:.0f}%, "
+                  f"{r['base_src']}).")
+        for k, p in enumerate(r.get("part2", []), 1):
+            done = f" (đã thêm vào lịch: {p['planned']})" if p.get("planned") else ""
+            md.append(f"  - Phần 2 ý {k}: **{p['topic']}**{done} · _{p.get('why', '')[:200].strip()}_")
+            if not p.get("planned"):
+                chd7.append((f"Thêm vào lịch: {p['topic'][:80]}", f"{r['slug']}|p{k}"))
+        if r.get("shorts"):
+            chd7.append((f"Cắt 3 Shorts từ: {r['title'][:60]}", f"{r['slug']}|shorts"))
+        chd7.append((f"Xong, không làm thêm: {r['title'][:60]}", f"{r['slug']}|done"))
+    if not rows:
+        md = ["_Chưa có đề xuất nào. Tool tự kiểm tra video đã đăng ở mốc 48 giờ (CTR thumbnail, video dài) và 7 ngày "
+              "(giữ chân người xem) mỗi lần hàng đợi theo lịch chạy, hoặc bấm Kiểm tra ngay._"]
+    return ("\n".join(md), gr.update(choices=ch48, value=None), gal, gr.update(choices=chd7, value=None))
+
+
+def opt_run(cat):
+    import optimize
+
+    out = []
+    try:
+        optimize.run(cat or None, log=out.append)
+    except Exception as e:  # noqa: BLE001
+        out.append(f"⛔ {e}")
+    return "\n".join(out) or "Không có video nào đến mốc 48 giờ / 7 ngày cần kiểm tra."
+
+
+def opt_apply(pick):
+    import optimize
+
+    if not pick:
+        return "Chọn một đề xuất tiêu đề/thumbnail."
+    slug, k = pick.split("|")
+    try:
+        return "✅ " + optimize.apply_48h(slug, int(k))
+    except Exception as e:  # noqa: BLE001
+        return f"⛔ {e}"
+
+
+def opt_skip(pick):
+    import optimize
+
+    if not pick:
+        return "Chọn một đề xuất."
+    optimize.skip(pick.split("|")[0], "h48")
+    return "Đã bỏ qua, giữ tiêu đề/thumbnail cũ."
+
+
+def opt_d7(pick):
+    import optimize
+
+    if not pick:
+        return "Chọn một việc."
+    slug, what = pick.split("|")
+    try:
+        if what == "shorts":
+            f = optimize.d7_shorts(slug)
+            return f"✅ Đang cắt Shorts ở nền (nhật ký: `{f.relative_to(ROOT)}`); Shorts sẽ vào tab Duyệt."
+        if what == "done":
+            optimize.skip(slug, "d7")
+            return "Đã đánh dấu xong."
+        item = optimize.d7_part2(slug, int(what[1:]))
+        return f"✅ Đã thêm vào lịch nội dung: {item['topic']} (đăng {item['publish'][:16].replace('T', ' ')})"
+    except Exception as e:  # noqa: BLE001
+        return f"⛔ {e}"
+
+
+def clean_preview():
+    import cleanup
+
+    out = []
+    cleanup.run(apply=False, log=out.append)
+    return "\n".join(f"- {x}" for x in out)
+
+
+def clean_now(sure):
+    import cleanup
+
+    if not sure:
+        return "⛔ Tích ô xác nhận trước (xóa hẳn, không khôi phục được)."
+    out = []
+    cleanup.run(apply=True, log=out.append)
+    return "\n".join(f"- {x}" for x in out)
+
+
+def render_cfg_load():
+    return int(ops.load_cfg().get("render_workers", 4))
+
+
+def render_cfg_save(n):
+    c = ops.load_cfg()
+    c["render_workers"] = int(n)
+    ops.save_cfg(c)
+    return f"✅ Render dùng {int(n)} luồng (video dài render từng đoạn 2,5 phút)."
+
+
+def cast_view(tid):
+    import cast as C
+
+    if not tid or tid == NEW_TOPIC:
+        return [], "", gr.update(choices=[])
+    d = C.load(tid)
+    if not d.get("characters"):
+        return [], ("_Chưa có ảnh chuẩn nhân vật. Viết dàn nhân vật ở ô trên, Lưu bản sắc kênh, rồi bấm **Tạo ảnh "
+                    "nhân vật**._"), gr.update(choices=[])
+    gal = [(str(C.cast_dir(tid) / c["file"]), c["name"]) for c in d["characters"]
+           if c.get("file") and (C.cast_dir(tid) / c["file"]).exists()]
+    if not gal:
+        names = ", ".join(c["name"] for c in d["characters"])
+        return [], (f"Đã tách dàn nhân vật ({names}) nhưng **chưa có ảnh**: bấm **Tạo ảnh nhân vật** (Flow hết lượt tạo thì "
+                    "thử lại sau)."), gr.update(choices=[(c["name"], c["key"]) for c in d["characters"]], value=[])
+    st = (f"✅ Đã duyệt {d['approved'][:16].replace('T', ' ')}: ảnh cảnh mới của kênh này gắn ảnh chuẩn làm tham chiếu."
+          if d.get("approved") else "⚠ **Chưa duyệt**: xem ảnh, tạo lại nhân vật chưa ưng, rồi bấm Duyệt bộ nhân vật.")
+    st += f"\n\nDự án Flow riêng của kênh: `{d.get('project_name')}`."
+    return gal, st, gr.update(choices=[(c["name"], c["key"]) for c in d["characters"]], value=[])
+
+
+def cast_make(tid, only):
+    import cast as C
+
+    if not tid or tid == NEW_TOPIC:
+        yield [], "Chọn chủ đề.", gr.update()
+        return
+    yield [], "⏳ Đang tạo ảnh nhân vật trên Flow (mỗi ảnh khoảng 30 giây)…", gr.update()
+    try:
+        C.make(tid, list(only or []) or None)
+    except BaseException as e:  # noqa: BLE001
+        g, s2, c = cast_view(tid)
+        yield g, f"⛔ {e}\n\n{s2}", c
+        return
+    yield cast_view(tid)
+
+
+def cast_approve(tid):
+    import cast as C
+
+    try:
+        C.approve(tid)
+    except BaseException as e:  # noqa: BLE001
+        g, s2, c = cast_view(tid)
+        return g, f"⛔ {e}\n\n{s2}", c
+    return cast_view(tid)
+
+
 def en_topics():
     return [(t["name"], t["id"]) for t in T.load() if t.get("lang") == "en"]
 
@@ -1224,6 +1411,9 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     r_savet = gr.Button("Lưu tiêu đề/mô tả/tags", size="sm")
                     with gr.Accordion("SEO", open=True):
                         r_seo = gr.Markdown()
+                    with gr.Accordion("Độ thân thiện quảng cáo", open=True):
+                        r_ads = gr.Markdown()
+                        r_adsgo = gr.Button("Kiểm tra quảng cáo (tự sửa)", size="sm")
             r_check = gr.CheckboxGroup(choices=[], label="Checklist bắt buộc (biên tập + kiểm tra hình): tích khi đã tự kiểm")
             with gr.Row():
                 r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
@@ -1237,8 +1427,13 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             r_outs = [r_video, r_thumb, r_title, r_desc, r_tags, r_check, r_slot, r_info]
             r_refresh.click(inbox_update, cat_sel, [r_sel, r_count])
             cat_sel.change(inbox_update, cat_sel, [r_sel, r_count])
-            r_open.click(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags])
-            r_sel.input(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags])
+            r_open.click(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags]).then(
+                ads_view, r_sel, r_ads)
+            r_adsgo.click(ads_recheck, r_sel, [r_log, r_msg], concurrency_id="pipeline").then(
+                review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags]).then(
+                ads_view, r_sel, r_ads)
+            r_sel.input(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags]).then(
+                ads_view, r_sel, r_ads)
             r_savet.click(review_save_text, [r_sel, r_title, r_desc, r_tags, r_ytags], r_msg).then(
                 seo_view, r_sel, [r_seo, r_topts, r_ytags])
             r_topts.input(lambda t: t, r_topts, r_title)
@@ -1400,6 +1595,34 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             d_fetch.click(dash_fetch, cat_sel, [d_msg, d_tab, d_sum], concurrency_id="youtube")
             cat_sel.change(dash_view, cat_sel, [d_tab, d_sum])
 
+        with gr.Tab("Tối ưu", id="optimize"):
+            gr.Markdown("Video đã đăng được kiểm tra ở **mốc 48 giờ** (video dài: CTR thumbnail thấp hơn mức thường của kênh "
+                        "-> 3 cặp tiêu đề + thumbnail mới) và **mốc 7 ngày** (giữ chân tốt -> phần 2 vào lịch, cắt Shorts). "
+                        "Tool không tự đổi gì trên YouTube: bạn chọn rồi bấm. Video đã đăng từ 8 ngày được dọn khỏi máy "
+                        "(chỉ giữ hồ sơ chữ).")
+            with gr.Row():
+                o_run = gr.Button("Kiểm tra ngay", variant="primary")
+                o_reload = gr.Button("Tải lại")
+            o_md = gr.Markdown()
+            o_gal = gr.Gallery(label="Thumbnail đề xuất", columns=3, height=260)
+            with gr.Row():
+                o_h48 = gr.Radio(choices=[], label="Đổi tiêu đề + thumbnail (mốc 48 giờ)", scale=4)
+                with gr.Column(scale=1):
+                    o_apply = gr.Button("Đổi trên YouTube", variant="primary")
+                    o_skip = gr.Button("Bỏ qua, giữ như cũ")
+            with gr.Row():
+                o_d7 = gr.Radio(choices=[], label="Làm tiếp video thắng (mốc 7 ngày)", scale=4)
+                o_d7go = gr.Button("Làm việc đã chọn", scale=1)
+            o_msg = gr.Markdown()
+            o_log = gr.Textbox(label="Nhật ký kiểm tra", lines=6, max_lines=10)
+            o_outs = [o_md, o_h48, o_gal, o_d7]
+            o_reload.click(opt_view, cat_sel, o_outs)
+            cat_sel.change(opt_view, cat_sel, o_outs)
+            o_run.click(opt_run, cat_sel, o_log, concurrency_id="youtube").then(opt_view, cat_sel, o_outs)
+            o_apply.click(opt_apply, o_h48, o_msg, concurrency_id="youtube").then(opt_view, cat_sel, o_outs)
+            o_skip.click(opt_skip, o_h48, o_msg).then(opt_view, cat_sel, o_outs)
+            o_d7go.click(opt_d7, o_d7, o_msg).then(opt_view, cat_sel, o_outs)
+
         with gr.Tab("Chủ đề chính", id="topics"):
             gr.Markdown("Mỗi **chủ đề chính** là một kênh: mô tả định hướng (Claude bám theo khi viết kịch bản và gợi ý ý "
                         "tưởng), tên kênh + logo hiện trong video, và một **kênh YouTube riêng** để đăng.")
@@ -1437,6 +1660,15 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     id_consent = gr.Checkbox(label="Tôi xác nhận đây là giọng của tôi hoặc đã có sự đồng ý của chủ giọng")
                 id_save = gr.Button("Lưu bản sắc kênh", variant="primary")
                 id_msg = gr.Markdown()
+                gr.Markdown("**Ảnh chuẩn nhân vật (riêng kênh này):** Flow vẽ mỗi nhân vật một ảnh chuẩn trong dự án Flow riêng "
+                            "của kênh. Sau khi bạn duyệt, mỗi ảnh cảnh có nhắc tên nhân vật sẽ gắn ảnh chuẩn làm tham chiếu để "
+                            "giữ đúng gương mặt, và bước kiểm tra hình so ảnh cảnh với ảnh chuẩn. Kênh khác không dùng được.")
+                c_gal = gr.Gallery(label="Ảnh chuẩn nhân vật", columns=4, height=300)
+                c_st = gr.Markdown()
+                c_only = gr.CheckboxGroup(choices=[], label="Chỉ tạo lại các nhân vật này (để trống = tạo cả bộ)")
+                with gr.Row():
+                    c_make = gr.Button("Tạo ảnh nhân vật")
+                    c_ok = gr.Button("Duyệt bộ nhân vật", variant="primary")
             with gr.Accordion("Kiếm tiền: link tiếp thị liên kết của kênh", open=False):
                 gr.Markdown("Dán link affiliate **của chính bạn** (Shopee Affiliate, YouTube Shopping...) và từ khóa. Video nào có "
                             "lời đọc nhắc đến từ khóa thì mô tả tự có link + câu công khai. Tool không tự tìm hay bịa sản phẩm. "
@@ -1463,6 +1695,9 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             s_save.click(schedule_save, [t_sel, s_days, s_time], t_msg)
             t_sel.change(insights_view, t_sel, i_md)
             t_sel.change(identity_view, t_sel, [id_cast, id_voice, id_consent])
+            t_sel.change(cast_view, t_sel, [c_gal, c_st, c_only])
+            c_make.click(cast_make, [t_sel, c_only], [c_gal, c_st, c_only], concurrency_id="flow")
+            c_ok.click(cast_approve, t_sel, [c_gal, c_st, c_only])
             t_sel.change(affiliate_view, t_sel, af_tab)
             af_save.click(affiliate_save, [t_sel, af_tab], af_msg)
             id_latest.click(identity_from_latest, t_sel, id_cast)
@@ -1543,6 +1778,25 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 o_events = gr.Markdown()
                 o_backup.click(ops_backup, None, o_bmsg)
                 o_ev.click(ops_events, None, o_events)
+
+            with gr.Accordion("Dọn dự án và tốc độ render", open=False):
+                gr.Markdown("Chỉ dọn trong thư mục dự án `lab\\`: video **đã đăng từ 8 ngày** bị xóa hẳn (MP4, ảnh, clip, âm "
+                            "thanh), chỉ giữ hồ sơ chữ vài KB để chống trùng, học từ số liệu, trả lời bình luận; video đã đăng "
+                            "xóa file dựng trung gian; video làm dở 8 ngày không đụng tới bị xóa; video chờ duyệt không bao "
+                            "giờ bị xóa. Hàng đợi theo lịch tự dọn mỗi lần chạy.")
+                with gr.Row():
+                    cl_prev = gr.Button("Xem trước")
+                    cl_sure = gr.Checkbox(label="Tôi hiểu: xóa hẳn, không khôi phục được")
+                    cl_go = gr.Button("Dọn ngay", variant="stop")
+                cl_msg = gr.Markdown()
+                with gr.Row():
+                    rw_n = gr.Slider(1, 8, value=4, step=1, label="Số luồng render (đo trên máy này: 4 luồng nhanh ~1,6 lần)")
+                    rw_save = gr.Button("Lưu")
+                rw_msg = gr.Markdown()
+                cl_prev.click(clean_preview, None, cl_msg)
+                cl_go.click(clean_now, cl_sure, cl_msg)
+                rw_save.click(render_cfg_save, rw_n, rw_msg)
+                demo.load(render_cfg_load, None, rw_n)
 
             gr.Markdown("### Tắt app\nApp chạy ngầm (không có cửa sổ đen); nhật ký ở `lab\\app.log`. "
                         "Đang tạo video thì đợi xong rồi hãy tắt.")

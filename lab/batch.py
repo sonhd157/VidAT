@@ -83,6 +83,36 @@ def job_state(slug: str) -> dict:
 OUT = {"env": {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}}  # --log-auto thêm stdout/stderr -> file nhật ký
 
 
+def _set_current(slug: str | None) -> None:
+    """Ghi video đang làm vào khóa hàng đợi để bước dọn dự án không đụng tới nó."""
+    lock = ROOT / "jobs" / ".batch.json"
+    try:
+        if not lock.exists():
+            return
+        d = json.loads(lock.read_text(encoding="utf-8"))
+        d["current"] = slug
+        lock.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
+
+
+def housekeeping(category: str | None) -> None:
+    """Dọn dự án theo quy tắc 8 ngày và kiểm tra mốc tối ưu 48 giờ / 7 ngày của video đã đăng."""
+    try:
+        import cleanup
+
+        log("Dọn dự án (video đã đăng từ 8 ngày, file trung gian, video làm dở bỏ dở):")
+        cleanup.run(apply=True, log=lambda m: log("  " + m))
+    except Exception as e:  # noqa: BLE001
+        log(f"Dọn dự án lỗi (bỏ qua): {e}")
+    try:
+        import optimize
+
+        optimize.run(category, log=lambda m: log("  " + m))
+    except Exception as e:  # noqa: BLE001
+        log(f"Kiểm tra tối ưu sau đăng lỗi (bỏ qua): {e}")
+
+
 def run_one(t: str, slug: str, category: str, args: list[str]) -> bool:
     r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), t, "--slug", slug, "--category", category, *args], cwd=ROOT,
                        **OUT)
@@ -158,6 +188,8 @@ def _main() -> None:
 
         atexit.register(lambda: lock.unlink(missing_ok=True))
     plan_ids: dict[str, str] = {}
+    if a.from_plan:  # chạy theo lịch (thường là qua đêm): việc nhà trước khi sản xuất
+        housekeeping(a.category)
 
     if a.from_plan:
         import planner
@@ -243,7 +275,9 @@ def _main() -> None:
             import planner
 
             planner.mark(a.category, plan_ids[t], "queued", slug)
+        _set_current(slug)
         ok = run_one(t, slug, a.category, [*own, *extra])
+        _set_current(None)
         if t in plan_ids:
             planner.mark(a.category, plan_ids[t], "made" if ok else "failed", slug)
         st = job_state(slug)

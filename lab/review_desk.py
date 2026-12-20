@@ -34,10 +34,10 @@ def save_meta(job: Path, meta: dict) -> None:
 def state(job: Path) -> str:
     """chưa xong | chờ duyệt | cần sửa | đã duyệt | đã đăng"""
     meta = meta_of(job)
+    if meta.get("youtube", {}).get("id"):  # kể cả khi video đã được dọn sau 8 ngày (chỉ còn hồ sơ chữ)
+        return "đã đăng"
     if not (job / f"{job.name}.mp4").exists() or not meta:
         return "chưa xong"
-    if meta.get("youtube", {}).get("id"):
-        return "đã đăng"
     st = meta.get("approval", {}).get("status")
     return {"approved": "đã duyệt", "needs_fix": "cần sửa"}.get(st, "chờ duyệt")
 
@@ -61,7 +61,7 @@ def inbox(cat: str | None) -> list[tuple[str, str]]:
 def checklist(job: Path) -> list[str]:
     """Các mục '- [ ] ...' trong review.md (biên tập) và qa.md (kiểm tra hình)."""
     items: list[str] = []
-    for name in ("flow-issue.md", "localize.md", "review.md", "qa.md", "sources.md", "dup.md"):
+    for name in ("ads.md", "flow-issue.md", "localize.md", "review.md", "qa.md", "sources.md", "dup.md"):
         f = job / name
         if f.exists():
             for line in f.read_text(encoding="utf-8").splitlines():
@@ -132,6 +132,11 @@ def slot_label(iso: str) -> str:
 def approve(slug: str, checked: list[str], slot: str | None) -> str:
     """Duyệt: bắt buộc tích đủ checklist. Kênh đã kết nối -> tải lên riêng tư, hẹn giờ công khai đúng slot."""
     job = JOBS / slug
+    import adsafe
+
+    stop = adsafe.blocked(job)
+    if stop:
+        return "⛔ " + stop
     need = checklist(job)
     missing = [x for x in need if x not in (checked or [])]
     if missing:

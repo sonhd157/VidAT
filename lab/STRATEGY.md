@@ -69,8 +69,10 @@ Thêm sau đó: SEO + danh sách phát (8), 3 thumbnail (7), âm thanh chuẩn, 
 nhanh, kiểm chứng nguồn, bình luận, bảng chi phí, chống lặp, Facebook Page.
 Thêm ngày 20/12: vận hành tin cậy (kiểm tra trước giờ chạy, Flow lỗi thì dùng hình vẽ, thử lại bước hỏng, báo điện
 thoại, sao lưu), lịch nội dung theo series và mùa vụ (chạy tự động mỗi đêm), bản tiếng Anh cho kênh quốc tế (11).
-Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok (12), ảnh tham chiếu nhân vật trong Flow
-(giữ mặt nhân vật giống hệt giữa các video, hiện mới cố định bằng mô tả chữ), render nhanh hơn (Docker cần thêm RAM).
+Thêm tiếp ngày 20/12: dọn dự án theo mốc 8 ngày sau đăng, render 4 luồng + chia đoạn, kiểm tra độ thân thiện quảng cáo
+(chặn duyệt khi rủi ro cao), tối ưu sau đăng (48 giờ: tiêu đề/thumbnail; 7 ngày: phần 2, cắt Shorts), bộ nhân vật riêng
+từng kênh làm ảnh tham chiếu trong Flow.
+Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok (12), ảnh tham chiếu cho clip video (hiện chỉ ảnh).
 
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"
 1. **Hàng đợi sản xuất ban đêm**: chọn 5-10 ý tưởng từ báo cáo ngách, tool chạy lần lượt qua đêm (Flow và render là

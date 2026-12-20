@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
-STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "sources", "meta", "publish"]
+STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "sources", "meta", "ads", "publish"]
 MUSIC = ROOT / "music"  # nhạc nền tùy chọn (mp3/m4a): music/<id chủ đề>/ hoặc music/
 GAP = 0.25  # giây nghỉ giữa các cảnh
 VOICES = {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AriaNeural"}
@@ -384,6 +384,9 @@ def stage_review(job: Path, args) -> None:
     prompt = REVIEW_PROMPT.format(channel=cat["name"] if cat else "của tôi", mine=mine,
                                   script=json.dumps(slim, ensure_ascii=False, indent=1))
     prompt += __import__("i18n").viewer_note(script.get("lang", "vi"))
+    prompt += ("\n\nQUẢNG CÁO: viết sao cho video thân thiện quảng cáo YouTube: không hứa chữa khỏi/thần dược, không giật "
+               "gân gây sợ hãi (chết, nguy hiểm khôn lường), không mô tả chấn thương/bệnh tật đồ họa, không từ ngữ thô hay "
+               "gợi dục, không miệt thị ai; nêu vấn đề trong cảnh nào thì sửa luôn cảnh đó.")
     prompt += ("\n\nĐỘ DÀI: cảnh nào sửa thì giữ số từ gần như cũ (±15%); muốn thêm ý an toàn thì bỏ bớt chữ thừa trong cảnh "
                "đó, không làm video dài ra.")
     rn = script.get("reviewer_note")
@@ -854,6 +857,11 @@ def _flow_issue(job: Path, kind: str | None, msg: str = "", scenes: list[int] | 
 
 def _flow_items(job: Path, args, todo: list, long: bool, failed: list[int], dbg: Path) -> None:
     from flow_client import FlowSession, FlowNeedsUser, FlowBudgetError, FlowQuotaError
+    import cast as C
+
+    def img(prompt: str, out: Path) -> None:  # ảnh cảnh: gắn ảnh chuẩn nhân vật của ĐÚNG kênh này (nếu đã duyệt)
+        proj, refs = C.refs_for(args.category, prompt)
+        fs.make_image(prompt, out, refs=refs, ref_project=proj)
 
     with FlowSession(headless=args.headless, max_credits_per_item=args.max_credits, aspect="16:9" if long else "9:16",
                      video_model=args.video_model, budget=args.flow_budget) as fs:
@@ -877,9 +885,9 @@ def _flow_items(job: Path, args, todo: list, long: bool, failed: list[int], dbg:
                         continue
                     except FlowBudgetError as e:
                         log(f"  cảnh {i}: {e} -> dùng ảnh (0 credit) thay clip")
-                        fs.make_image(prompt, job / "img" / f"scene-{i}.jpg")
+                        img(prompt, job / "img" / f"scene-{i}.jpg")
                         continue
-                fs.make_image(prompt, out)
+                img(prompt, out)
             except FlowNeedsUser:
                 fs.snapshot(dbg / f"scene-{i}-needs-user.png")
                 raise
@@ -893,7 +901,7 @@ def _flow_items(job: Path, args, todo: list, long: bool, failed: list[int], dbg:
                 try:
                     fs.back_to_project()
                     if kind == "video" and not out.exists():  # clip lỗi: thử ảnh để cảnh không trống
-                        fs.make_image(prompt, job / "img" / f"scene-{i}.jpg")
+                        img(prompt, job / "img" / f"scene-{i}.jpg")
                     else:
                         failed.append(i)
                 except Exception as e2:  # noqa: BLE001
@@ -1060,6 +1068,50 @@ def stage_check(job: Path, args) -> None:
         log(f"check đạt ({warns} cảnh báo)")
 
 
+CHUNK_S = 150  # video dài render từng đoạn 2,5 phút: nhiều luồng nhưng ổ tạm chỉ chứa khung hình của một đoạn
+
+
+def render_workers(args) -> str:
+    """Số luồng render: --workers, không thì ops.json render_workers (mặc định 4). Đo trên máy này: 4 luồng nhanh
+    ~1,6 lần so với 'auto' (Docker 7 GB RAM nên HyperFrames tự chọn rất ít luồng)."""
+    if args.workers and args.workers != "auto":
+        return str(args.workers)
+    try:
+        import ops
+
+        return str(ops.load_cfg().get("render_workers", 4))
+    except Exception:  # noqa: BLE001
+        return "4"
+
+
+def render_chunks(job: Path, proj: Path, base: list[str], total: float) -> None:
+    """Render từng đoạn rồi ghép hình (không mã hóa lại) + gắn nguyên bản âm thanh chủ (assets/narration.mp3)."""
+    out = proj / "out"
+    parts, t, i = [], 0.0, 0
+    n = int(total // CHUNK_S) + (1 if total % CHUNK_S > 0.05 else 0)
+    while t < total - 0.05:
+        e = min(total, t + CHUNK_S)
+        part = out / f"part-{i:02d}.mp4"
+        part.unlink(missing_ok=True)
+        log(f"  đoạn {i + 1}/{n}: {t:.0f}s-{e:.0f}s")
+        r = hf(["render"] + base + ["--start", f"{t:g}", "--end", f"{e:g}", "--output", f"out/{part.name}"], proj,
+               timeout=3 * 3600)
+        if not part.exists():
+            (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
+            raise SystemExit(f"Render đoạn {i + 1} lỗi, xem render.log")
+        parts.append(part)
+        t, i = e, i + 1
+    lst = out / "parts.txt"
+    lst.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+    r = run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-i",
+             str(proj / "assets" / "narration.mp3"), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+             "-b:a", "192k", "-af", "apad", "-shortest", "-movflags", "+faststart", str(out / "final.mp4")], timeout=1800)
+    if r.returncode != 0:
+        raise SystemExit(f"Ghép các đoạn render lỗi: {r.stderr[:300]}")
+    for p in parts + [lst]:
+        p.unlink(missing_ok=True)
+
+
 def stage_render(job: Path, args) -> None:
     proj = job / "project"
     (proj / "out").mkdir(exist_ok=True)
@@ -1071,14 +1123,19 @@ def stage_render(job: Path, args) -> None:
     if preview:  # bản xem nhanh để duyệt: 12 hình/giây, chất lượng nháp (~2-2.5 lần nhanh hơn); bản cuối render khi duyệt
         extra = ["--fps", "12", "--quality", "draft"]
         log("Bản xem nhanh (12 hình/giây) để duyệt; bấm Duyệt sẽ render bản cuối 1080p 30 hình/giây rồi mới tải lên")
-    if args.workers and args.workers != "auto":
-        # Docker Desktop thường chỉ có <= 8 GB RAM -> HyperFrames tự bật low-memory (1 luồng, rất chậm với video dài)
-        extra += ["--workers", str(args.workers), "--no-low-memory-mode"]
-    r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], proj, timeout=4 * 3600 if long else 1800)
+    workers = render_workers(args)
+    extra += ["--workers", workers]
     final = proj / "out" / "final.mp4"
-    if not final.exists():
-        (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
-        raise SystemExit("Render lỗi, xem render.log")
+    final.unlink(missing_ok=True)
+    total = json.loads((job / "timing.json").read_text(encoding="utf-8")).get("total", 0) \
+        if (job / "timing.json").exists() else 0
+    if workers != "auto" and total > CHUNK_S * 1.3:
+        render_chunks(job, proj, mode + extra, total)
+    else:
+        r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], proj, timeout=4 * 3600 if long else 1800)
+        if not final.exists():
+            (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
+            raise SystemExit("Render lỗi, xem render.log")
     dest = job / f"{job.name}.mp4"
     shutil.copy(final, dest)
     (job / "render.json").write_text(json.dumps({"mode": "preview" if preview else "final",
@@ -1369,9 +1426,24 @@ def stage_publish(job: Path, args) -> None:
             log(f"ĐĂNG YOUTUBE LỖI: {e}")
 
 
+def stage_ads(job: Path, args) -> None:
+    """Độ thân thiện quảng cáo: tự sửa tiêu đề/mô tả/tags/thumbnail; lời đọc rủi ro cao -> sửa và dựng lại một lần."""
+    if getattr(args, "no_ads", False):
+        log("Bỏ qua kiểm tra quảng cáo (--no-ads)")
+        return
+    import adsafe
+
+    again = os.environ.get("VIDAT_ADS_PASS") == "2" or getattr(args, "_ads_rerun", False)
+    r = adsafe.check(job, autofix=True, scene_fix=not again, log=log)
+    if r.get("scene_changed"):
+        args._ads_rerun = True
+        args._rerun_from = "tts"
+        log("  lời đọc đã sửa theo chính sách quảng cáo -> đọc lại và dựng lại từ bước giọng đọc")
+
+
 FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "qa": stage_qa, "compose": stage_compose,
          "check": stage_check, "render": stage_render, "thumb": stage_thumb, "kit": stage_kit, "seo": stage_seo, "sources": stage_sources,
-         "meta": stage_meta,
+         "meta": stage_meta, "ads": stage_ads,
          "publish": stage_publish}
 
 
@@ -1427,7 +1499,7 @@ def pid_alive(pid: int) -> bool:
 
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
-           "video_model", "no_review", "no_qa", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
+           "video_model", "no_review", "no_qa", "no_ads", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
            "style", "transition"]
 
 
@@ -1514,6 +1586,7 @@ def main() -> None:
                     help="video dài: image = ảnh Flow + hiệu ứng (0 credit); video = chủ yếu clip Flow (tốn credit)")
     ap.add_argument("--flow-budget", type=int, default=300, help="tổng credit Flow tối đa cho cả video")
     ap.add_argument("--video-model", default="Veo 3.1 - Lite", help="model clip Flow (Veo 3.1 - Lite: 10 credit/8s)")
+    ap.add_argument("--no-ads", action="store_true", help="bỏ qua kiểm tra độ thân thiện quảng cáo")
     ap.add_argument("--workers", default="auto", help="số luồng render; >1 nhanh hơn nhưng lưu tạm mọi khung hình (~2,3 GB mỗi phút 1080p) nên cần nhiều ổ trống")
     ap.add_argument("--no-review", action="store_true", help="bỏ bước biên tập/kiểm chứng bằng Claude")
     ap.add_argument("--no-sources", action="store_true", help="bỏ bước kiểm chứng nguồn (tìm link chính thức)")
@@ -1599,7 +1672,9 @@ def main() -> None:
         args.lang = cat["lang"]  # kênh tiếng Anh: video mới mặc định tiếng Anh
     os.environ["VIDAT_JOB"] = str(job)  # usage.py: chi phí ghi vào đúng video này
     log(f"Job: {job}" + (f"  |  chủ đề chính: {cat['name']}" if cat else "  |  chưa gắn chủ đề chính"))
-    for st in stages:
+    k = 0
+    while k < len(stages):
+        st = stages[k]
         log(f"== {st}")
         t0 = time.time()
         try:
@@ -1609,6 +1684,12 @@ def main() -> None:
             mark_failed(job, st, e)
             raise
         __import__("usage").note(stage_seconds={st: time.time() - t0})
+        k += 1
+        back = getattr(args, "_rerun_from", None)
+        if back:  # một bước yêu cầu làm lại từ bước trước (vd lời đọc đổi sau kiểm tra quảng cáo)
+            args._rerun_from = None
+            stages = STAGES[STAGES.index(back):]
+            k = 0
     mark_failed(job, None, None)
     log("XONG")
     if args.shorts_after and not args.only_stage and args.format == "long":
