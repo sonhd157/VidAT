@@ -1391,6 +1391,104 @@ def fb_post(slug):
         return f"❌ {e}"
 
 
+def web_form(tid):
+    import website as W
+
+    c = W.load_cfg(tid) if T.get(tid) else {}
+    return (c.get("url", ""), "", c.get("category", ""), json.dumps(c.get("tools") or {}, ensure_ascii=False) if c.get("tools") else "",
+            bool(c.get("auto")), ("Đã khai báo website, token đã lưu." if c.get("token") else "Chưa khai báo website."))
+
+
+def web_save(tid, url, token, category, tools, auto):
+    import website as W
+
+    if not T.get(tid):
+        return "Chọn chủ đề trước.", gr.update()
+    try:
+        W.save_cfg(tid, url, token, category, tools, auto)
+        return f"✅ Đã lưu. Kiểm tra: {W.check(tid)}", gr.update(value="")
+    except BaseException as e:  # noqa: BLE001
+        return f"⚠ Đã lưu cấu hình nhưng chưa kết nối được: {e}", gr.update(value="")
+
+
+def web_check(tid):
+    import website as W
+
+    try:
+        return "✅ " + W.check(tid)
+    except BaseException as e:  # noqa: BLE001
+        return f"⚪ {e}"
+
+
+def web_post(slug):
+    import website as W
+
+    if not slug:
+        return "Chọn video."
+    out = []
+    try:
+        i = W.publish(slug, log=out.append)
+        return f"✅ Đã gửi bài **nháp** lên website: {i.get('url')}. Vào trang quản trị website để duyệt và xuất bản."
+    except W.NeedSetup as e:
+        return f"⚪ {e} Bài đã xuất ra thư mục `site/` của video để đăng tay."
+    except BaseException as e:  # noqa: BLE001
+        return f"❌ {e}"
+
+
+def bp_view(slug):
+    if not slug:
+        return [], "Chọn video."
+    job = JOBS / slug
+    car = sorted(str(f) for f in (job / "site" / "carousel").glob("*.jpg"))
+    lines = []
+    for f, name in (("site/article.html", "Bài viết web"), ("site/podcast.mp3", "Podcast MP3"),
+                    ("site/podcast-cover.jpg", "Bìa podcast 3000x3000"), ("social/tiktok.txt", "Chú thích TikTok"),
+                    ("social/reels.txt", "Chú thích Reels/Facebook"), ("social/zalo.txt", "Bài Zalo")):
+        if (job / f).exists():
+            lines.append(f"- {name}: `{job / f}`")
+    m = json.loads((job / "meta.json").read_text(encoding="utf-8")) if (job / "meta.json").exists() else {}
+    if (m.get("website") or {}).get("url"):
+        lines.append(f"- Website ({m['website'].get('status')}): {m['website']['url']}")
+    if m.get("facebook_carousel"):
+        lines.append(f"- Carousel Facebook: {m['facebook_carousel'].get('state')}")
+    return car, ("\n".join(lines) if lines else "Chưa có sản phẩm phụ. Video phải được duyệt trước.")
+
+
+def bp_make(slug):
+    import byproducts as B
+
+    if not slug:
+        return [], "Chọn video."
+    out = []
+    try:
+        B.make_all(slug, log=out.append, force=True)
+    except BaseException as e:  # noqa: BLE001
+        return bp_view(slug)[0], f"❌ {e}"
+    car, md = bp_view(slug)
+    return car, "✅ " + " · ".join(x.strip() for x in out[1:]) + "\n\n" + md
+
+
+def bp_fb(slug):
+    import byproducts as B
+
+    try:
+        i = B.fb_carousel(slug, log=lambda *_: None)
+        return f"✅ Carousel {i.get('images')} ảnh đã lên Page **{i.get('page')}** dạng chưa xuất bản. Xem trong Meta Business Suite."
+    except BaseException as e:  # noqa: BLE001
+        return f"❌ {e}"
+
+
+def bp_auto_get(tid):
+    return bool((T.get(tid) or {}).get("byproducts_auto"))
+
+
+def bp_auto_set(tid, on):
+    if not T.get(tid):
+        return "Chọn chủ đề trước."
+    T.update_fields(tid, byproducts_auto=True if on else None)
+    return "✅ Đã lưu." + (" Video được duyệt sẽ tự có bài viết, carousel, podcast, gói đăng tay." if on else "")
+
+
 def run_niche(cat, seeds, n_ideas, lang):
     if not T.get(cat):
         yield "⛔ Chọn chủ đề chính trước.", "", gr.update(), gr.update()
@@ -1519,6 +1617,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
                 r_ok = gr.Button("Duyệt & xếp lịch đăng", variant="primary", scale=1)
                 r_fb = gr.Button("Đăng Facebook (nháp)", scale=1)
+                r_web = gr.Button("Gửi bài lên website (nháp)", scale=1)
             with gr.Row():
                 r_note = gr.Textbox(label="Cần sửa gì? (vd: cảnh 12 bỏ chữ 'rẻ tiền'; ảnh cảnh 5 thêm tay vịn)", scale=4)
                 r_fix = gr.Button("Yêu cầu sửa", variant="secondary", scale=1)
@@ -1540,6 +1639,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             r_tpick.input(thumb_pick, [r_sel, r_tpick], r_thumb)
             r_sel.change(thumb_choices, r_sel, r_tpick)
             r_fb.click(fb_post, r_sel, r_msg, concurrency_id="youtube")
+            r_web.click(web_post, r_sel, r_msg, concurrency_id="youtube")
             r_ok.click(review_approve, [r_sel, cat_sel, r_check, r_slot, r_title, r_desc, r_tags, r_ytags], [r_msg, r_sel, r_count],
                        concurrency_id="youtube")
             r_fix.click(review_fix, [r_sel, r_note, cat_sel], [r_log, r_msg, r_sel, r_count], concurrency_id="pipeline")
@@ -1570,6 +1670,15 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                         redo = gr.Button("Chạy lại", variant="secondary")
                     gr.Markdown("*Đổi giọng → chạy lại từ **Giọng đọc**. Đổi logo → chạy lại từ **Dựng** (không tốn credit). Muốn tạo lại ảnh một cảnh: xóa "
                                 "`jobs/<tên>/img/scene-N.jpg` rồi chạy lại từ **Ảnh/clip Flow**.*")
+            with gr.Accordion("Sản phẩm phụ (video đã duyệt): bài viết web, carousel, podcast, gói đăng TikTok/Reels/Zalo", open=False):
+                gr.Markdown("Không tốn credit Flow, thêm 1 lần gọi Claude. Theo hồ sơ kênh. Lưu ở thư mục `site/` và `social/` của "
+                            "video, không bị dọn tự động.")
+                with gr.Row():
+                    bp_go = gr.Button("Làm sản phẩm phụ", variant="primary")
+                    bp_web = gr.Button("Gửi bài lên website (nháp)")
+                    bp_fbb = gr.Button("Đăng carousel lên Facebook (nháp)")
+                bp_gal = gr.Gallery(label="Carousel 1080x1080", columns=4, height=300)
+                bp_md = gr.Markdown()
             l_status = gr.Markdown()
             l_log = gr.Textbox(label="Tiến trình", lines=12, max_lines=12, autoscroll=True, elem_id="log")
             refresh.click(jobs_update, [cat_sel, only_cat], jobs)
@@ -1580,7 +1689,10 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
             en_btn.click(localize_video, [jobs, en_cat], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="pipeline")
-            open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
+            open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(bp_view, jobs, [bp_gal, bp_md])
+            bp_go.click(bp_make, jobs, [bp_gal, bp_md], concurrency_id="pipeline")
+            bp_web.click(web_post, jobs, bp_md, concurrency_id="youtube")
+            bp_fbb.click(bp_fb, jobs, bp_md, concurrency_id="youtube")
             redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
 
@@ -1843,6 +1955,27 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     fb_sv = gr.Button("Lưu & kiểm tra")
                     fb_ck = gr.Button("Kiểm tra Page")
                 fb_msg = gr.Markdown()
+            with gr.Accordion("Website riêng (MCP): gửi bài viết dạng nháp", open=False):
+                gr.Markdown("Website của bạn cung cấp MCP server theo đặc tả `docs/website-mcp.md`. Kênh này chỉ đăng vào đúng "
+                            "website và chuyên mục khai báo ở đây; bài luôn là **nháp**. Token lưu ở topics/<id>/website.json, "
+                            "không lên git. Chưa có website: bài vẫn được xuất ra thư mục `site/` của video.")
+                with gr.Row():
+                    w_url = gr.Textbox(label="Địa chỉ MCP (https://.../mcp)", scale=3)
+                    w_tok = gr.Textbox(label="Token (để trống = giữ token cũ)", type="password", scale=2)
+                    w_cat = gr.Textbox(label="Chuyên mục trên website (id)", scale=1)
+                with gr.Row():
+                    w_tools = gr.Textbox(label="Ánh xạ tên công cụ (JSON, tùy chọn)", placeholder='{"create_post": "posts_create"}', scale=3)
+                    w_auto = gr.Checkbox(False, label="Tự gửi bài nháp sau khi duyệt video", scale=1)
+                    bp_auto = gr.Checkbox(False, label="Tự làm sản phẩm phụ sau khi duyệt video", scale=1)
+                with gr.Row():
+                    w_save = gr.Button("Lưu & kiểm tra")
+                    w_chk = gr.Button("Kiểm tra kết nối")
+                w_msg = gr.Markdown()
+            t_sel.change(web_form, t_sel, [w_url, w_tok, w_cat, w_tools, w_auto, w_msg])
+            w_save.click(web_save, [t_sel, w_url, w_tok, w_cat, w_tools, w_auto], [w_msg, w_tok])
+            w_chk.click(web_check, t_sel, w_msg)
+            t_sel.change(bp_auto_get, t_sel, bp_auto)
+            bp_auto.input(bp_auto_set, [t_sel, bp_auto], w_msg)
             fb_sv.click(fb_save, [t_sel, fb_pid, fb_tok], [fb_msg, fb_tok])
             fb_ck.click(fb_state, t_sel, fb_msg)
 

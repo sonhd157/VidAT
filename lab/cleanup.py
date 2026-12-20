@@ -29,6 +29,7 @@ from storage import JOBS  # noqa: E402
 
 ARCHIVE_DAYS = 8  # mốc tối ưu 7 ngày + 1
 KEEP_SUFFIX = {".json", ".md", ".srt", ".txt"}
+KEEP_DIRS = {"site", "social"}  # sản phẩm phụ (bài web, carousel, podcast, gói mạng xã hội): không bao giờ tự dọn
 INTERMEDIATE = ("project", "qa", "flow-debug")
 TMP_DAYS = 1
 
@@ -124,7 +125,8 @@ def plan(now: datetime | None = None) -> list[dict]:
             if age >= timedelta(days=ARCHIVE_DAYS):
                 if jd.get("archived"):
                     continue
-                files = [f for f in job.iterdir() if f.is_dir() or f.suffix.lower() not in KEEP_SUFFIX]
+                files = [f for f in job.iterdir() if (f.is_dir() and f.name not in KEEP_DIRS)
+                         or (f.is_file() and f.suffix.lower() not in KEEP_SUFFIX)]
                 if files:
                     out.append({"slug": job.name, "action": "archive", "paths": files,
                                 "why": f"đã đăng {age.days} ngày: xóa video và media, giữ hồ sơ chữ",

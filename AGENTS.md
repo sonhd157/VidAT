@@ -37,45 +37,17 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Commit xong không tự push nếu người dùng không yêu cầu.
 
 ## Trạng thái hiện tại (20/12/2026)
-Đã đẩy GitHub: `48ee507`. Commit trên máy chưa push: `ef0d8d0 .. 348c089`. Thay đổi chưa commit: toàn bộ phần A dưới đây.
+Đã đẩy GitHub: `48ee507`. Commit trên máy chưa push: từ `ef0d8d0` đến commit mới nhất (xem `git log origin/main..`).
 
-### Kế hoạch đã được người dùng duyệt, làm theo thứ tự A → B → C
-
-**A. Bỏ mặc định "sức khỏe", phân nhóm kênh theo chính sách nền tảng** (gần xong, CHƯA COMMIT)
-- Xong: `lab/content_groups.json` (17 nhóm: chung, sức khỏe, tài chính, tin tức, pháp luật, trẻ em, giáo dục, KH-CN,
-  game, giải trí, gia đình, ẩm thực, du lịch, làm đẹp, thể thao, mẹo vặt, thú cưng; mỗi nhóm có danh mục YouTube,
-  made_for_kids, mức kiểm chứng, nguồn ưu tiên, câu nhắc bắt buộc, điều cấm, rủi ro quảng cáo, quy tắc hình, bình
-  luận, affiliate, mùa vụ). Tóm tắt từ trang chính sách chính thức; phần TikTok/Meta mới đọc được một phần.
-- Xong: `lab/groups.py`: `block(cat, purpose)` tạo khối quy tắc cho từng bước; `senior()`, `made_for_kids()`,
-  `yt_category()`, `verify()`, `disclaimer()`, `affiliate()`, `seasons()`, `make_profile()` (Claude soạn hồ sơ kênh).
-  Kênh có thêm trường: `group`, `group2`, `audience`, `senior`, `tone`, `profile`.
-- Xong: bỏ quy tắc sức khỏe gắn cứng trong pipeline (script/review/ảnh/đọc chậm/câu nhắc mô tả), adsafe, sources
-  (bỏ qua kiểm chứng với nhóm không cần nguồn), qa, comments, monetize (affiliate theo nhóm, PDF chữ to chỉ khi
-  senior), localize, revise, shorts_from_long, niche, planner (mùa vụ theo nhóm), compose (chữ phụ đề nhỏ hơn 12% khi
-  không phải kênh lớn tuổi), youtube_upload (`categoryId` và `selfDeclaredMadeForKids` theo nhóm, `--category auto`).
-- Xong: giao diện tab "Chủ đề chính" → mục "Nhóm nội dung và hồ sơ kênh".
-- Kênh demo "Sống Khỏe Sống An" đã gán nhóm Sức khỏe + Gia đình, khán giả lớn tuổi, có hồ sơ 9 quy tắc.
-- Đã kiểm tra: bước review trên bản sao `jobs/_regress` cho kết quả tương đương bản cũ (7/10, có câu nhắc bác sĩ,
-  theo đúng hồ sơ kênh).
-- CÒN LẠI:
-  1. Chạy `adsafe.check(JOBS/'_regress', autofix=False)` so với bản cũ; mở giao diện kiểm tra mục mới.
-  2. Tạo kênh thử nhóm khác (vd Game), làm 1 Short (`--no-flow` nếu Flow hết lượt) xem quy tắc tự đổi; rồi xóa kênh
-     thử và `jobs/_regress`.
-  3. Cập nhật README (mục "Nhóm nội dung và hồ sơ kênh"), commit.
-
-**B. Đăng bài lên website riêng của người dùng qua MCP** (chưa làm)
-- Tool là MCP client (HTTP + token), cấu hình theo từng kênh: URL, token (lưu `topics/<id>/website.json`, gitignore),
-  chuyên mục. Kênh chỉ đăng vào đúng site/chuyên mục của nó. Mặc định trạng thái nháp.
-- Viết đặc tả `docs/website-mcp.md` cho website: công cụ `list_categories`, `upload_media` (ảnh/MP3 → URL),
-  `create_post` (title, slug, content, cover, tags, category, SEO meta, video link, status=draft), `update_post`,
-  `get_post`; cho phép ánh xạ tên công cụ khác trong cấu hình kênh.
-- Khi chưa có website: xuất file. Viết máy chủ MCP giả lập chạy trên máy để thử client.
-
-**C. Sản phẩm phụ từ video đã duyệt** (chưa làm; 0 credit Flow, thêm 1 lần gọi Claude/video, theo hồ sơ kênh)
-- Bài viết website; carousel Facebook 5-8 ảnh 1080×1080 (dùng lại `pipeline.render_thumb`, đăng nháp qua Page token
-  có sẵn); podcast MP3 cho video dài (-16 LUFS, chương, bìa 3000×3000, đưa lên web qua `upload_media` nếu có);
-  gói TikTok/Reels/Zalo trong thư mục `social/`. Mục "Sản phẩm phụ" ở tab Duyệt và Thư viện; tùy chọn theo kênh:
-  tự làm sau khi duyệt hoặc bấm khi cần. Thư mục `site/` không bị dọn tự động.
+### Kế hoạch A → B → C (người dùng duyệt 20/12/2026): ĐÃ XONG
+- A. Nhóm nội dung (`content_groups.json`, `groups.py`) + hồ sơ kênh; bỏ mặc định sức khỏe ở mọi bước.
+  Đã thử: kênh sức khỏe cho kết quả biên tập/quảng cáo tương đương bản cũ; kênh Game thử tự đổi danh mục YouTube 20,
+  không câu nhắc bác sĩ, giọng khác.
+- B. `website.py` (MCP client Streamable HTTP, JSON và SSE), đặc tả `docs/website-mcp.md`, máy giả lập
+  `lab/tools/mock_site_mcp.py`. Đã thử với máy giả lập: kiểm tra, tạo nháp, cập nhật không trùng, sai token, chặn http.
+- C. `byproducts.py`: bài viết, carousel, podcast, gói đăng tay; tự chạy sau duyệt (`review_desk.after_approve`).
+  Đăng carousel Facebook mới thử khô (chưa có Page token thật).
+- Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang (hiện chia đều theo thứ tự cảnh); thử với website MCP thật.
 
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
 Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo. Không làm "thu chi" và "theo dõi tin".

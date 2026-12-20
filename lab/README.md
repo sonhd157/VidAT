@@ -424,6 +424,26 @@ lịch mùa vụ, đăng) tự theo quy tắc của nhóm đó.
   thì bỏ qua bước kiểm chứng nguồn.
 - Kiểm tra bằng lệnh: `venv\Scripts\python.exe groups.py list`, `groups.py profile <id chủ đề>`.
 
+## Website riêng qua MCP (`website.py`)
+Website của bạn cung cấp MCP server theo đặc tả `docs/website-mcp.md` (ở gốc repo). Khai báo ở tab **Chủ đề chính →
+Website riêng (MCP)**: địa chỉ `https://.../mcp`, token, chuyên mục, ánh xạ tên công cụ (nếu website đặt tên khác).
+- Mỗi kênh chỉ đăng vào đúng website/chuyên mục của nó; bài luôn là **nháp**, gửi lại thì cập nhật bài cũ (không trùng).
+- Gửi bài: tab **Duyệt** hoặc **Thư viện → Sản phẩm phụ → Gửi bài lên website (nháp)**; hoặc tích **Tự gửi bài nháp
+  sau khi duyệt video**. Có ảnh bìa, podcast (nếu có), nguồn, câu nhắc bắt buộc của nhóm, nhãn AI.
+- Website chưa sẵn sàng: bài vẫn xuất ra `jobs/<video>/site/` (`article.html`, `article.md`, `post.json`) để đăng tay.
+- Thử không cần website: `venv\Scripts\python.exe tools\mock_site_mcp.py --port 8765 --token thu-nghiem`, khai báo
+  URL `http://127.0.0.1:8765/mcp`. Lệnh: `website.py check <id chủ đề>`, `website.py publish <video> [--dry-run]`.
+
+## Sản phẩm phụ (`byproducts.py`)
+Từ video **đã duyệt**, không tốn credit Flow, thêm 1 lần gọi Claude, theo hồ sơ kênh. Tab **Thư viện → Sản phẩm phụ**
+hoặc tích **Tự làm sản phẩm phụ sau khi duyệt video** (tab Chủ đề chính).
+- **Bài viết web** 600-1200 từ (`site/article.json`), đăng qua website MCP.
+- **Carousel** 5-8 ảnh 1080x1080 (`site/carousel/`): ảnh cảnh + chữ + logo + nhãn AI; nút **Đăng carousel lên
+  Facebook (nháp)** tạo bài chưa xuất bản trên Page (dùng Page token đã khai báo).
+- **Podcast** cho video dài (`site/podcast.mp3`): -16 LUFS, chương, bìa vuông 3000x3000.
+- **Gói đăng tay** TikTok/Reels/Zalo (`social/`): chú thích, hashtag, nhắc bật nhãn AI.
+- `site/` và `social/` không bao giờ bị dọn tự động. Lệnh: `byproducts.py <video> [--only article|carousel|podcast|social]`.
+
 ## Đăng YouTube
 
 Dùng **YouTube Data API v3 chính thức** (miễn phí, OAuth). Thiết lập một lần:

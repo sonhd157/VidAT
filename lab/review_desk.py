@@ -194,11 +194,36 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
 
     try:
         info = Y.upload(slug, privacy="private", publish_at=slot)
+        msg = f"✅ Đã tải lên riêng tư, tự công khai {slot_label(slot)}: {info.get('url', '')}"
     except Y.NeedSetup as e:
-        return f"⚠ Đã duyệt nhưng chưa tải lên được: {e}"
+        msg = f"⚠ Đã duyệt nhưng chưa tải lên được: {e}"
     except SystemExit as e:
-        return f"⚠ Đã duyệt nhưng tải lên lỗi: {e}"
-    return f"✅ Đã tải lên riêng tư, tự công khai {slot_label(slot)}: {info.get('url', '')}"
+        msg = f"⚠ Đã duyệt nhưng tải lên lỗi: {e}"
+    return msg + after_approve(slug)
+
+
+def after_approve(slug: str) -> str:
+    """Việc tự làm sau khi duyệt, theo cấu hình kênh: sản phẩm phụ, gửi bài nháp lên website."""
+    job = JOBS / slug
+    tid = T.job_category(job)
+    out = []
+    try:
+        import byproducts as B
+
+        if B.auto_enabled(tid):
+            B.make_all(slug, log=lambda *_: None)
+            out.append("đã làm sản phẩm phụ")
+    except Exception as e:  # noqa: BLE001
+        out.append(f"sản phẩm phụ lỗi: {str(e)[:120]}")
+    try:
+        import website as W
+
+        if W.load_cfg(tid).get("auto"):
+            i = W.publish(slug, log=lambda *_: None)
+            out.append(f"bài nháp website: {i.get('url')}")
+    except Exception as e:  # noqa: BLE001
+        out.append(f"website: {str(e)[:120]}")
+    return ("\n\n" + "; ".join(out)) if out else ""
 
 
 def mark_fix(slug: str, note: str) -> None:
