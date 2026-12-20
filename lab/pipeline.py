@@ -1027,6 +1027,7 @@ def load_brand(args) -> dict:
             b["channel"] = cat["channel"]
         if cat.get("logo"):
             b["logo"] = cat["logo"]
+        b["accent"], b["ground"] = cat.get("accent", ""), cat.get("ground", "")  # bảng màu riêng của kênh (compose.recolor)
     if getattr(args, "channel", None):
         b["channel"] = args.channel
     if getattr(args, "logo", None):

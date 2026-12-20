@@ -290,6 +290,38 @@ def update_title_thumb(slug: str, title: str, thumb: Path | None) -> str:
     return "Đã đổi " + ", ".join(done)
 
 
+def explain(e: BaseException) -> str:
+    """Lỗi kết nối thường gặp -> câu tiếng Việt nói rõ phải làm gì (kèm lỗi gốc)."""
+    raw = f"{e.__class__.__name__}: {e}"
+    low = raw.lower()
+    pid = ""
+    try:
+        pid = json.loads(CLIENT_SECRET.read_text(encoding="utf-8")).get("installed", {}).get("project_id", "")
+    except Exception:  # noqa: BLE001
+        pass
+    if "accessnotconfigured" in low or "has not been used in project" in low or "api has not been" in low or "is disabled" in low:
+        hint = (f"YouTube Data API v3 chưa được BẬT trong dự án Google Cloud '{pid or '?'}'. Mở "
+                f"https://console.cloud.google.com/apis/library/youtube.googleapis.com?project={pid} , bấm Enable, "
+                "đợi 1-2 phút rồi kết nối lại.")
+    elif "access_denied" in low or "access blocked" in low:
+        hint = ("Google từ chối: Gmail đang đăng nhập chưa có trong 'Test users' của màn hình đồng ý (Google Auth Platform → "
+                "Audience → Test users → Add users), hoặc bạn bấm Hủy. Thêm đúng Gmail rồi kết nối lại.")
+    elif "scope has changed" in low or "scope" in low and "changed" in low:
+        hint = ("Bạn chưa tích ĐỦ các quyền ở màn hình cho phép của Google (có các ô quyền, phải tích hết). Kết nối lại và "
+                "tích tất cả.")
+    elif "invalid_client" in low or "deleted_client" in low or "unauthorized_client" in low:
+        hint = "client_secret.json không đúng hoặc OAuth client đã bị xóa. Tạo client loại Desktop app mới và nạp lại file JSON."
+    elif "timeout" in low or "timed out" in low:
+        hint = "Quá 5 phút không hoàn tất trên trình duyệt. Bấm kết nối lại và làm hết các bước trong 5 phút."
+    elif "redirect_uri_mismatch" in low:
+        hint = "OAuth client không phải loại Desktop app (cần loại Desktop app, không phải Web application)."
+    elif "quota" in low:
+        hint = "Hết hạn mức API hôm nay, thử lại sau."
+    else:
+        hint = "Lỗi chưa gặp trước đây, xem lỗi gốc ở trên và gửi tôi."
+    return f"(lỗi gốc: {raw[:350]})\n=> {hint}"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Đăng video lên YouTube (API chính thức)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -310,7 +342,7 @@ def main() -> None:
             except (NeedSetup, SystemExit):
                 raise
             except Exception as e:  # noqa: BLE001  (hết 5 phút chờ, bị từ chối quyền...)
-                raise NeedSetup(f"Chưa kết nối được: {e.__class__.__name__}: {str(e)[:200]}")
+                raise NeedSetup("Chưa kết nối được. " + explain(e))
         elif a.cmd == "status":
             _, cat, title = bound_service(a.category)
             log(f"Chủ đề '{cat['name']}' -> kênh {title}")

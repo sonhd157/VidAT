@@ -495,10 +495,33 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
 
     if not G.senior(T.get(getattr(args, "category", None))):  # chữ phụ đề cỡ lớn chỉ dành cho kênh khán giả lớn tuổi
         layout = re.sub(r"(\.capin \{ font-size:)(\d+)px", lambda m: f"{m.group(1)}{round(int(m.group(2)) * 0.88)}px", layout)
-    return (TEMPLATE.replace("__LAYOUT__", layout)
+    return recolor((TEMPLATE.replace("__LAYOUT__", layout)
             .replace("__RES__", "landscape" if long else "portrait").replace("__W__", str(W)).replace("__H__", str(H))
             .replace("__TOTAL__", f"{total}").replace("__BODY__", "\n      ".join(html))
-            .replace("__JS__", "\n      ".join(js)).replace("__STYLE__", style))
+            .replace("__JS__", "\n      ".join(js)).replace("__STYLE__", style)), brand)
+
+
+def _hex(v, default: str) -> str:
+    v = str(v or "").strip()
+    return v if re.fullmatch(r"#[0-9a-fA-F]{6}", v) else default
+
+
+def recolor(html: str, brand: dict) -> str:
+    """Bảng màu riêng của kênh (chủ đề chính: trường accent = màu nhấn, ground = màu nền tối). Không đặt thì giữ mặc định."""
+    acc, gnd = _hex(brand.get("accent"), "#ffb703"), _hex(brand.get("ground"), "#0b1020")
+    if (acc.lower(), gnd.lower()) == ("#ffb703", "#0b1020"):
+        return html
+
+    def mix(a: str, b: str, k: float) -> str:  # a pha k phần b
+        x, y = [int(a[i:i + 2], 16) for i in (1, 3, 5)], [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#" + "".join(f"{round(p + (q - p) * k):02x}" for p, q in zip(x, y))
+
+    r, g, b = (int(acc[i:i + 2], 16) for i in (1, 3, 5))
+    for old, new in (("#ffb703", acc), ("255,183,3", f"{r},{g},{b}"), ("#1b2a5c", mix(gnd, "#ffffff", 0.16)),
+                     ("#1d2b5c", mix(gnd, "#ffffff", 0.16)), ("#0d1430", mix(gnd, "#000000", 0.2)),
+                     ("#070b1c", mix(gnd, "#000000", 0.45)), ("#0b1020", gnd)):
+        html = html.replace(old, new)
+    return html
 
 
 TEMPLATE = """<!doctype html>

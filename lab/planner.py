@@ -260,6 +260,15 @@ FMT_RULE = {"long": "Kênh này ưu tiên video dài, Shorts sẽ được cắt
             "mix": "Cân bằng video dài và Shorts theo chủ đề."}
 
 
+def backlog_text(cat: dict) -> str:
+    """Danh sách chủ đề chủ kênh tự chọn (topics.json: backlog): ưu tiên lấy từ đây, đủ độ lớn để làm video chính."""
+    b = [str(x).strip() for x in (cat.get("backlog") or []) if str(x).strip()]
+    if not b:
+        return ""
+    return ("\nDANH SÁCH CHỦ ĐỀ CHỦ KÊNH ĐÃ CHỌN (ưu tiên lấy từ đây, mỗi mục tối đa một video, bỏ mục đã có video; xen kẽ "
+            "'Money Math' với video chính nếu kênh có hai dạng; viết lại tiêu đề cho hợp góc nhìn kênh):\n- " + "\n- ".join(b))
+
+
 def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str = "long") -> dict:
     import analyzer
     import dedupe
@@ -282,13 +291,13 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
 
     launch_txt = LAUNCH.format(demand=demand(cat)) if launch else ""
     prompt = PROMPT.format(
-        channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:600],
+        channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:900],
         today=f"{date.today():%d/%m/%Y}", weeks=weeks,
         slots="\n".join(f"{k}. {R.slot_label(s)}" for k, s in enumerate(slots, 1)),
         season=season_context(start, end, cat.get("lang", "vi")) + ("\nMùa vụ/sự kiện riêng của nhóm nội dung kênh: " + __import__("groups").seasons(cat) if __import__("groups").seasons(cat) else ""),
         existing=dedupe.titles_for_prompt(tid) or "(chưa có)",
         winners=winners(tid), lessons=insights_text(tid, 1500) or "(chưa có)",
-        comments=comment_ideas(tid), niche=niche_ideas(tid), progress=progress_hint(tid), launch=launch_txt,
+        comments=comment_ideas(tid), niche=niche_ideas(tid) + backlog_text(cat), progress=progress_hint(tid), launch=launch_txt,
         fmt_rule=FMT_RULE.get(prefer, FMT_RULE["long"]))
     import i18n
 

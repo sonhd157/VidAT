@@ -238,7 +238,7 @@ def yt_connect(tid):
     for line in stream([str(PY), "-u", "youtube_upload.py", "auth", tid]):
         if line.startswith("__EXIT__"):
             text = "\n".join(out)
-            yield ("✅ " if "Đã kết nối kênh" in text else "⛔ ") + text[-600:]
+            yield ("✅ " if "Đã kết nối kênh" in text else "⛔ ") + text[-1500:]
             return
         out.append(line)
 
