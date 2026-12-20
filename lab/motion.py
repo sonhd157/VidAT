@@ -15,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-TYPES = ("kinetic", "icons", "quote", "question", "timeline", "bars", "keyword",
+TYPES = ("kinetic", "icons", "quote", "question", "timeline", "bars", "keyword", "line", "columns",
          "checklist", "steps", "compare", "stat")
 CENTER = ("kinetic", "quote", "question", "keyword")  # khối giữa khung, không tiêu đề
 BGS = 4  # số kiểu nền (compose.py: .card.bg0 .. .bg3)
@@ -35,12 +35,20 @@ Chọn cho MỖI cảnh một mẫu, nội dung LẤY TỪ ĐÚNG LỜI ĐỌC c
 - "timeline": {{"title": "≤ 6 từ", "items": [{{"when": "≤ 12 ký tự (sáng, bước 1, 7 giờ...)", "what": "≤ 6 từ"}}, ...2-4]}}
 - "bars": {{"title": "≤ 6 từ", "unit": "đơn vị", "items": [{{"label": "≤ 3 từ", "value": số}}, ...2-4]}}
   CHỈ khi lời đọc nêu rõ từng con số; không có số thì không dùng.
+- "line": {{"title": "≤ 6 từ", "unit": "$ hoặc % hoặc để trống", "points": [{{"x": "nhãn mốc (năm, bước) ≤ 10 ký tự", "y": số}}, ...3-7 điểm theo thời gian]}}
+  Biểu đồ đường vẽ dần (đi xuống đỏ, đi lên vàng): cho giá/giá trị thay đổi theo thời gian (đỉnh -> đáy -> hồi phục).
+- "columns": {{"title": "≤ 6 từ", "unit": "$ hoặc % hoặc để trống", "items": [{{"label": "≤ 3 từ", "value": số, "down": true nếu là mất mát}}, ...2-5]}}
+  Cột đứng so sánh các giá trị (vd số tiền sau 10/20/30 năm, bắt đầu sớm và muộn).
 - "keyword": {{"word": "1-3 từ then chốt", "sub": "≤ 8 từ giải thích"}}
 - "checklist" / "steps": {{"title": "≤ 6 từ", "items": ["mỗi ý ≤ 7 từ", ...2-4]}}
 - "compare": {{"title": "≤ 6 từ", "do": ["≤ 3 ý nên"], "dont": ["≤ 3 ý tránh"]}}
 - "stat": {{"value": "con số có trong lời đọc", "label": "≤ 10 từ", "source": "nguồn nếu lời đọc nêu"}}
 
 Quy tắc:
+- ƯU TIÊN HÌNH DỮ LIỆU: cảnh nào lời đọc nêu từ 2 con số trở lên về thay đổi theo thời gian hoặc so sánh thì BẮT BUỘC dùng
+  line / columns / bars (hoặc stat nếu một con số), KHÔNG dùng keyword hay quote. Giá trị y/value là số THẬT trong lời đọc
+  (đổi chữ thành số: "twenty-two hundred" -> 2200; "seven percent" -> 7); không tự tính thêm, không làm tròn khác lời đọc.
+  keyword chỉ dùng cho câu chốt, tối đa 1/5 số cảnh.
 - Đa dạng: hai cảnh liền nhau KHÔNG cùng mẫu; cả video không dùng một mẫu quá 1/3 số cảnh.
 - Hợp nội dung: liệt kê -> checklist/icons; trình tự/thời gian -> steps/timeline; đúng-sai -> compare;
   câu hỏi tu từ -> question; câu chốt/lời khuyên -> keyword/kinetic; trích lời -> quote.
@@ -123,6 +131,14 @@ def _icon(x) -> str:
     return x if x and len(x) <= 8 and not re.search(r"[\w<>&\"']", x) else "•"
 
 
+def _fnum(x) -> float | None:
+    try:
+        v = float(str(x).replace(",", "").replace("$", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return int(v) if v == int(v) else round(v, 2)
+
+
 def clean(m, text: str) -> dict | None:
     """Kiểm và cắt ngắn một mẫu; sai dạng hoặc có số không có trong lời đọc -> None."""
     if not isinstance(m, dict) or m.get("type") not in TYPES:
@@ -172,10 +188,30 @@ def clean(m, text: str) -> dict | None:
                 return None
             if v < 0 or not str(x.get("label", "")).strip():
                 return None
-            items.append({"label": _short(x.get("label"), 28), "value": round(v, 2)})
+            items.append({"label": _short(x.get("label"), 28), "value": int(v) if v == int(v) else round(v, 2)})
         if not 2 <= len(items) <= 4 or max(i["value"] for i in items) <= 0:
             return None
         out.update(title=_short(m.get("title"), 48), unit=_short(m.get("unit"), 14), items=items)
+    elif t == "columns":
+        items = []
+        for x in m.get("items", []):
+            v = _fnum(x.get("value") if isinstance(x, dict) else None)
+            if v is None or v < 0 or not str(x.get("label", "")).strip():
+                return None
+            items.append({"label": _short(x.get("label"), 24), "value": v, **({"down": True} if x.get("down") else {})})
+        if not 2 <= len(items) <= 5 or max(i["value"] for i in items) <= 0:
+            return None
+        out.update(title=_short(m.get("title"), 48), unit=_short(m.get("unit"), 8), items=items)
+    elif t == "line":
+        pts = []
+        for x in m.get("points", []):
+            v = _fnum(x.get("y") if isinstance(x, dict) else None)
+            if v is None or not str(x.get("x", "")).strip():
+                return None
+            pts.append({"x": _short(x.get("x"), 14), "y": v})
+        if not 3 <= len(pts) <= 7:
+            return None
+        out.update(title=_short(m.get("title"), 48), unit=_short(m.get("unit"), 8), points=pts)
     elif t == "keyword":
         w = _short(m.get("word"), 32)
         if not w:

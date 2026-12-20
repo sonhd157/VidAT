@@ -62,7 +62,53 @@ def clean_card(c) -> dict | None:
     return out
 
 
-def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi", lower: bool = False) -> str:
+def _num(v: float, lang: str = "en") -> str:
+    s = f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) < 100000 or v != int(v) else f"{int(v):,}"
+    return s.replace(",", "\u0001").replace(".", "," if lang == "vi" else ".").replace("\u0001", "." if lang == "vi" else ",")
+
+
+def _money(v: float, unit: str, lang: str = "en") -> str:
+    """Giá trị kèm đơn vị: $, €, £ đứng trước; còn lại (%, ly, năm...) đứng sau."""
+    u = esc(unit or "")
+    return f"{u}{_num(v, lang)}" if u in ("$", "€", "£") else f"{_num(v, lang)}{(' ' + u) if u and u != '%' else u}"
+
+
+def _line_svg(i: int, c: dict, lang: str, long: bool) -> str:
+    """Biểu đồ đường vẽ dần: đoạn đi xuống màu đỏ, đi lên màu nhấn; điểm cao nhất/thấp nhất ghi giá trị."""
+    pts = c["points"]
+    W, H = (1000, 480) if long else (1000, 640)
+    fs, fx = (34, 30) if long else (46, 40)
+    ml, mr, mt, mb = (50, 50, 60, 70) if long else (50, 50, 80, 90)
+    lo, hi = min(p["y"] for p in pts), max(p["y"] for p in pts)
+    lo = min(lo, 0)
+    span = (hi - lo) or 1
+    xs = [ml + (W - ml - mr) * k / max(1, len(pts) - 1) for k in range(len(pts))]
+    ys = [H - mb - (H - mb - mt) * (p["y"] - lo) / span for p in pts]
+    out = [f'<svg class="mline" viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg">',
+           f'<line x1="{ml}" y1="{H - mb}" x2="{W - mr}" y2="{H - mb}" stroke="rgba(255,255,255,.28)" stroke-width="3"/>']
+    for k in range(len(pts) - 1):
+        col = "#E5484D" if pts[k + 1]["y"] < pts[k]["y"] else "var(--accent)"
+        out.append(f'<path id="a{i}s{k}" d="M{xs[k]:.1f} {ys[k]:.1f} L{xs[k + 1]:.1f} {ys[k + 1]:.1f}" fill="none" stroke="{col}" '
+                   f'stroke-width="{9 if long else 11}" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>')
+    for k, p in enumerate(pts):
+        up = k == 0 or p["y"] >= pts[k - 1]["y"]
+        col = "var(--accent)" if up else "#E5484D"
+        anchor = "start" if k == 0 else "end" if k == len(pts) - 1 else "middle"
+        trough = 0 < k < len(pts) - 1 and p["y"] < pts[k - 1]["y"] and pts[k + 1]["y"] > p["y"]
+        tx, ty = (xs[k] + (30 if long else 36), ys[k] + (12 if long else 15)) if trough else (xs[k], ys[k] - (22 if long else 28))
+        if trough:
+            anchor = "start"  # đáy: giá trị nằm bên phải điểm, không đè trục
+        out.append(f'<g id="a{i}r{k}" opacity="0"><circle cx="{xs[k]:.1f}" cy="{ys[k]:.1f}" r="{12 if long else 15}" fill="{col}"/>'
+                   f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="{anchor}" font-size="{fs}" font-weight="900" fill="#fff">'
+                   f'{_money(p["y"], c.get("unit", ""), lang)}</text>'
+                   f'<text x="{xs[k]:.1f}" y="{H - mb + (48 if long else 60)}" text-anchor="{anchor}" font-size="{fx}" font-weight="700" '
+                   f'fill="#C9D3E0">{esc(p["x"])}</text></g>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi", lower: bool = False,
+              long: bool = True) -> str:
     """Thẻ đồ họa (card trong kịch bản) và cảnh đồ họa chuyển động (mg của motion.py) dùng chung khung này."""
     from i18n import t as tr
 
@@ -112,6 +158,14 @@ def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: st
             f'<div class="brow" id="a{i}r{k}"><div class="blab">{esc(x["label"])}</div><div class="btrack">'
             f'<div class="bfill" style="width:{max(4, 100 * x["value"] / top):.1f}%"></div></div>'
             f'<div class="bval">{fmt(x["value"])} {unit}</div></div>' for k, x in enumerate(c["items"])) + "</div>"
+    elif t == "columns":
+        top = max(x["value"] for x in c["items"]) or 1
+        inner = '<div class="mcols">' + "".join(
+            f'<div class="col{" down" if x.get("down") else ""}" id="a{i}r{k}"><div class="cv">{_money(x["value"], c.get("unit", ""), lang)}</div>'
+            f'<div class="cbar"><div class="cfill" style="height:{max(3, 100 * x["value"] / top):.1f}%"></div></div>'
+            f'<div class="cl">{esc(x["label"])}</div></div>' for k, x in enumerate(c["items"])) + "</div>"
+    elif t == "line":
+        inner = _line_svg(i, c, lang, long)
     else:
         rows = []
         for k, x in enumerate(c["items"]):
@@ -196,9 +250,19 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = [x["what"] for x in c["items"]]
         js.append(f"tl.fromTo('#a{i}u', {{scaleY:0}}, {{scaleY:1, duration:{min(1.6, md * 0.5):.2f}, ease:'power1.inOut'}}, {s + 0.3:.3f});")
-    elif t == "bars":
+    elif t in ("bars", "columns"):
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = [x["label"] for x in c["items"]]
+    elif t == "line":
+        ids = [f"#a{i}r{k}" for k in range(len(c["points"]))]
+        texts = [p["x"] for p in c["points"]]
+        at_list = _cue_times(texts, s, md, wt, text)
+        for k in range(len(c["points"]) - 1):  # đoạn k vẽ từ điểm k tới điểm k+1
+            a0, a1 = at_list[k], at_list[k + 1]
+            js.append(f"tl.to('#a{i}s{k}', {{strokeDashoffset:0, duration:{max(0.6, min(2.2, a1 - a0)):.2f}, ease:'power1.inOut'}}, {a0 + 0.15:.3f});")
+        for sel, at in zip(ids, at_list):
+            js.append(f"tl.to('{sel}', {{opacity:1, duration:0.4, ease:'power2.out'}}, {at:.3f});")
+        return js
     else:
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = c["items"]
@@ -212,6 +276,10 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
         elif t == "timeline":
             js.append(f"tl.fromTo('{sel}', {{x:-50, opacity:0}}, {{x:0, opacity:1, duration:0.45, ease:'power3.out'}}, {at:.3f});")
             js.append(f"tl.fromTo('{sel} .tdot', {{scale:0}}, {{scale:1, duration:0.35, ease:'back.out(2.6)'}}, {at + 0.05:.3f});")
+        elif t == "columns":
+            js.append(f"tl.fromTo('{sel}', {{opacity:0}}, {{opacity:1, duration:0.3}}, {at:.3f});")
+            js.append(f"tl.fromTo('{sel} .cfill', {{scaleY:0}}, {{scaleY:1, duration:0.9, ease:'power3.out'}}, {at + 0.05:.3f});")
+            js.append(f"tl.fromTo('{sel} .cv', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.4, ease:'power2.out'}}, {at + 0.55:.3f});")
         elif t == "bars":
             js.append(f"tl.fromTo('{sel}', {{opacity:0, y:20}}, {{opacity:1, y:0, duration:0.35, ease:'power2.out'}}, {at:.3f});")
             js.append(f"tl.fromTo('{sel} .bfill', {{scaleX:0}}, {{scaleX:1, duration:0.8, ease:'power3.out'}}, {at + 0.1:.3f});")
@@ -343,7 +411,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         if kind == "card":
             cd = sc.get("card") or sc.get("mg")
             html.append(card_html(i, cd, s, md, track, 41, script.get("lang", "vi"),
-                                  lower=bool(long and i > 0 and (sc.get("chapter") or "").strip())))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+                                  lower=bool(long and i > 0 and (sc.get("chapter") or "").strip()), long=long))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
             js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
             if not last:
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
@@ -603,6 +671,14 @@ TEMPLATE = """<!doctype html>
       .card .btrack { background:rgba(255,255,255,.08); border-radius:12px; overflow:hidden; }
       .card .bfill { height:100%; border-radius:12px; background:linear-gradient(90deg, var(--accent), #ff8a3d); transform-origin:0 50%; }
       .card .bval { font-weight:900; color:var(--accent); white-space:nowrap; }
+      .card .mline { width:100%; height:auto; display:block; overflow:visible; }
+      .card .mcols { display:flex; align-items:flex-end; justify-content:center; gap:36px; }
+      .card .col { flex:1; display:flex; flex-direction:column; align-items:center; max-width:340px; }
+      .card .cv { font-weight:900; color:#fff; line-height:1.1; margin-bottom:12px; }
+      .card .cbar { width:100%; background:rgba(255,255,255,.06); border-radius:14px 14px 0 0; display:flex; align-items:flex-end; }
+      .card .cfill { width:100%; border-radius:14px 14px 0 0; background:linear-gradient(0deg, #ff8a3d, var(--accent)); transform-origin:50% 100%; }
+      .card .col.down .cfill { background:linear-gradient(0deg, #a3252b, #E5484D); }
+      .card .cl { font-weight:800; color:#C9D3E0; line-height:1.15; margin-top:14px; text-align:center; }
       .kick { position:absolute; z-index:50; overflow:hidden; padding-top:10px; padding-bottom:22px; }
       .kick .kt { display:block; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
                   color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.6); }
@@ -669,6 +745,7 @@ PORTRAIT_CSS = """
       .card .tdot { left:10px; top:14px; width:30px; height:30px; } .card .twhen { font-size:38px; } .card .twhat { font-size:46px; }
       .card .brow { grid-template-columns:1fr; gap:10px; margin-bottom:30px; } .card .blab { font-size:40px; }
       .card .btrack { height:52px; } .card .bval { font-size:44px; }
+      .card .cbar { height:430px; } .card .cv { font-size:50px; } .card .cl { font-size:38px; } .card .mcols { gap:22px; }
       .card .dense .ctl { font-size:52px; } .card .dense .cit { font-size:32px; margin-bottom:6px; }
       .card .dense .chd { font-size:36px; margin-bottom:6px; } .card .dense .ccol { padding:14px 22px; }
       .card .dense .crow { font-size:38px; padding:10px 22px; margin-bottom:12px; } .card .dense .twhat { font-size:40px; }
@@ -711,6 +788,7 @@ LANDSCAPE_CSS = """
       .card .tdot { left:12px; top:16px; width:36px; height:36px; } .card .twhen { font-size:50px; min-width:260px; } .card .twhat { font-size:54px; }
       .card .brow { grid-template-columns:360px 1fr 260px; gap:28px; margin-bottom:34px; } .card .blab { font-size:48px; }
       .card .btrack { height:64px; } .card .bval { font-size:52px; }
+      .card .cbar { height:420px; } .card .cv { font-size:62px; } .card .cl { font-size:44px; } .card .col { max-width:460px; }
       #topshade { position:absolute; left:0; top:0; width:1920px; height:340px; z-index:40; pointer-events:none;
                   background:linear-gradient(to bottom, rgba(5,8,20,.55) 0%, rgba(5,8,20,0) 100%); }
       #botshade { position:absolute; left:0; bottom:0; width:1920px; height:430px; z-index:40; pointer-events:none;
