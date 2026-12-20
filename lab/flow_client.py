@@ -30,6 +30,10 @@ class FlowNeedsUser(FlowError):
     """Cần người dùng: chưa đăng nhập, CAPTCHA, hoặc giao diện Flow đổi."""
 
 
+class FlowQuotaError(FlowError):
+    """Flow báo hết lượt (usage limit): dừng gọi Flow cho tới khi hết hạn chế, không tính credit."""
+
+
 class FlowBudgetError(FlowError):
     pass
 
@@ -204,6 +208,10 @@ class FlowSession:
             if new and not self._busy():
                 return new[0]
             if err.count() and not self._busy() and not new:
+                body = self.page.locator("body").inner_text()
+                if re.search(r"usage limit|reached your (daily )?limit", body, re.I):
+                    raise FlowQuotaError("Flow báo đã hết lượt tạo (usage limit), không bị trừ credit. Thử lại sau vài giờ "
+                                         "hoặc ngày mai.")
                 raise FlowError(f"Flow báo lỗi: {err.first.inner_text()[:160]}")
             self.page.wait_for_timeout(3000)
         raise FlowError(f"Quá {timeout_s}s chưa xong")

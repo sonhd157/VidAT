@@ -3,7 +3,11 @@
 Tìm ngách → chủ đề → kịch bản (Claude Code subscription) → **biên tập + kiểm chứng** (Claude) → giọng đọc (VieNeu
 offline) → ảnh/clip minh họa (Google Flow, tự động qua Chrome riêng) → dựng HyperFrames → MP4 **Shorts 9:16** hoặc
 **video dài 16:9** (render bằng Docker) → thumbnail, phụ đề `.srt`, `meta.json` có mốc chương và nguồn tham khảo →
-(tùy chọn) đăng YouTube ở chế độ riêng tư để duyệt.
+**Hộp duyệt**: bạn xem, tích checklist, bấm Duyệt -> tool đăng riêng tư và tự công khai theo lịch của kênh.
+
+Vòng làm việc hằng ngày: tối chọn ý tưởng → **hàng đợi qua đêm** tự sản xuất (kèm 3 Shorts cho mỗi video dài) → sáng mở
+tab **Duyệt** → duyệt hoặc ghi chú "Yêu cầu sửa" (tool tự sửa, dựng lại) → video tự lên lịch đăng. Mỗi tuần tool đọc số liệu
+kênh, rút bài học và tự áp dụng cho video sau.
 
 Chiến lược kênh, chính sách kiếm tiền và lộ trình phát triển: xem [STRATEGY.md](STRATEGY.md).
 
@@ -13,6 +17,8 @@ Bấm đúp **VidAT** trên Desktop (hoặc `lab\VidAT.bat`). Trình duyệt m�
 App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu bị tắt bất thường; nhật ký ở `lab\app.log`. Tắt app bằng nút
 **Tắt VidAT** ở tab Cài đặt. Cần Docker Desktop đang chạy và máy đã đăng nhập Claude Code.
 
+- **Duyệt**: video chờ duyệt (kể cả từ hàng đợi). Xem video + thumbnail, sửa tiêu đề/mô tả, tích **checklist bắt buộc**
+  (từ bước biên tập và kiểm tra hình), chọn khung giờ rồi bấm **Duyệt & xếp lịch đăng**; hoặc ghi chú và bấm **Yêu cầu sửa**.
 - **Tạo video**: nhập chủ đề, bấm Tạo video, xem tiến trình; xong thì xem video và copy tiêu đề/mô tả/hashtag.
 - **Tùy chọn**: ngôn ngữ, số cảnh, ảnh Flow (0 credit), clip Flow cảnh mở đầu (~24 credit), giới hạn credit.
 - **Tùy chọn** còn có **phong cách phụ đề** và **kiểu chuyển cảnh** (xem mục "Phụ đề và hiệu ứng").
@@ -21,6 +27,8 @@ App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu 
   ý tưởng; bấm "Dùng làm chủ đề video".
 - **Tùy chọn → Định dạng**: Shorts 9:16 hoặc **Video dài 16:9** (chọn số phút, kiểu hình: ảnh Flow 0 credit hoặc chủ yếu
   clip Flow có ngân sách credit), bật/tắt bước biên tập + kiểm chứng.
+- **Phân tích → Hàng đợi qua đêm**: tích nhiều ý tưởng trong báo cáo, đặt giờ bắt đầu (mặc định 23:00), bấm Đưa vào
+  hàng đợi. Hàng đợi chạy ngầm, độc lập với giao diện; dừng bằng nút Dừng hàng đợi.
 - **Chủ đề chính**: danh mục kênh. Ô **Chủ đề chính** trên cùng quyết định video mới, phân tích và Thư viện thuộc chủ đề nào.
 - **Cài đặt**: tên kênh + logo, đăng nhập/kiểm tra Flow, kiểm tra môi trường.
 
@@ -92,6 +100,52 @@ caption-kinetic-slam, organic-light-leak-overlay, transitions-*), viết lại g
   `bold` (1–2 từ cỡ lớn đập vào luân phiên trái/phải), `minimal` (chữ thanh, gạch chân từ đang đọc).
 - **Chuyển động**: mỗi cảnh một kiểu máy quay (zoom vào/ra, lia trái/phải/lên), chuyển cảnh chồng hình 0,45 s
   (mờ dần, đẩy, trượt, phóng mờ, chớp sáng, vệt sáng), tiêu đề trồi lên kèm gạch chân vẽ ra, thanh tiến độ trên cùng.
+
+## Hộp duyệt, lịch đăng, sửa theo ghi chú
+
+- Mỗi kênh có **lịch đăng** (mặc định thứ Ba và thứ Sáu 19:00, sửa ở tab Chủ đề chính). Khi duyệt, tool chọn khung trống
+  gần nhất, tải video lên **riêng tư** và hẹn giờ công khai (`publishAt`). Kênh chưa kết nối thì chỉ đánh dấu đã duyệt.
+- Không duyệt được nếu còn mục checklist chưa tích (`review.md` + `qa.md`).
+- **Yêu cầu sửa** (`revise.py <slug> "ghi chú"`): Claude sửa đúng các cảnh liên quan (lời, chữ, prompt hình); chỉ cảnh đổi
+  lời mới đọc lại, chỉ cảnh đổi hình mới tạo lại ảnh; biên tập + kiểm chứng lại rồi dựng lại, video quay về hàng chờ.
+- Dòng lệnh: `review_desk.py list|slots <id chủ đề>`, `review_desk.py approve <slug> --all-checked`.
+- Tùy chọn của mỗi video (định dạng, số phút, giọng...) được nhớ trong `jobs/<slug>/job.json`, chạy lại không cần nhập lại.
+- Giao diện và hàng đợi không bao giờ dùng Chrome Flow hay render Docker cùng lúc (khóa `jobs/.lock-*`, tự chờ nhau).
+
+## Kiểm tra hình AI (bước qa)
+
+Sau khi có ảnh/clip, Claude xem từng hình (clip: 3 khung đầu-giữa-cuối) so với lời đọc. **Lỗi nặng** = người xem thường
+nhận ra ngay (tay/mặt dị dạng, chữ lạ to), hình không khớp lời, hoặc không an toàn/sai y khoa. Ảnh lỗi nặng được **tự tạo
+lại** (0 credit) rồi kiểm lại; clip lỗi nặng không tự tạo lại (tốn credit) mà vào checklist duyệt. Kết quả ở `qa.md`; chỉ
+hình mới/đổi mới bị kiểm lại. Tắt bằng `--no-qa` (hoặc bỏ tích ô biên tập trên giao diện).
+
+Flow báo **hết lượt** ("usage limit", không trừ credit) thì tool dừng gọi Flow, các cảnh còn lại dùng hình vẽ và log ghi
+rõ; chạy lại từ bước Ảnh/clip Flow khi Flow hết hạn chế.
+
+## Bản sắc kênh: nhân vật cố định, giọng riêng
+
+Tab Chủ đề chính → **Bản sắc kênh**:
+- **Phong cách + dàn nhân vật** (tiếng Anh): mọi video của kênh dùng đúng mô tả này (nút "Lấy từ video gần nhất" để bắt
+  đầu nhanh). Kịch bản gọi nhân vật bằng tên, giữ nguyên ngoại hình, người xem nhận ra kênh.
+- **Giọng riêng**: ghi âm/tải 6-12 giây giọng bạn đọc tự nhiên, tích ô xác nhận là giọng của bạn (hoặc có đồng ý của chủ
+  giọng). Video tiếng Việt dùng VieNeu với giọng mặc định sẽ đọc bằng giọng nhân bản này.
+
+## Bộ kiếm tiền (bước kit)
+
+- **Link affiliate của bạn**: tab Chủ đề chính → Kiếm tiền, nhập tên sản phẩm, link (Shopee Affiliate...) và từ khóa.
+  Video có lời đọc nhắc từ khóa thì mô tả tự có link + câu công khai "link tiếp thị liên kết". Tool không tự tìm/bịa link.
+- **Bình luận ghim** và **bài đăng cộng đồng** (có bình chọn) soạn sẵn, hiện trong tab Duyệt để dán sau khi đăng.
+- **Video dài: PDF quà tặng** `checklist.pdf` (chữ to, có logo, ô tích) để tải lên Drive/bài cộng đồng.
+- **Shorts dẫn về video gốc**: bật "tự cắt thêm 3 Shorts" ở hàng đợi (hoặc `--shorts-after`). Short có dòng "Xem video
+  đầy đủ: <link>", link tự điền khi video gốc đã đăng; Short chỉ đăng được sau video gốc.
+
+## Bài học từ số liệu kênh
+
+`analytics.py learn <id chủ đề>` (hoặc nút ở tab Chủ đề chính): đọc YouTube Analytics của video đã đăng (lượt xem, % xem
+trung bình, CTR thumbnail nếu API trả về, điểm người xem bỏ đi nhiều nhất → cảnh tương ứng), Claude rút tối đa 8 bài học
+có căn cứ → `topics/<id>/insights.md`. Bước viết kịch bản và tìm ngách tự áp dụng. Hàng đợi qua đêm tự cập nhật mỗi tuần.
+Cần ít nhất 3 video đã đăng. Kênh đã kết nối trước bản này: bấm **Kết nối kênh** lại một lần để cấp thêm quyền chỉ đọc
+số liệu (yt-analytics.readonly).
 
 ## Tìm ngách tiềm năng
 

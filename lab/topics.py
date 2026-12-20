@@ -88,6 +88,28 @@ def remove(tid: str) -> None:
     shutil.rmtree(ASSETS / tid, ignore_errors=True)
 
 
+def update_fields(tid: str, **fields) -> dict:
+    """Ghi thêm thuộc tính cho chủ đề (lịch đăng, dàn nhân vật, giọng kênh...). Giá trị None thì xóa khóa đó."""
+    items = load()
+    cur = next((t for t in items if t["id"] == tid), None)
+    if cur is None:
+        raise ValueError(f"Không có chủ đề {tid}")
+    for k, v in fields.items():
+        if v is None:
+            cur.pop(k, None)
+        else:
+            cur[k] = v
+    _save(items)
+    return cur
+
+
+DEFAULT_SCHEDULE = {"days": [1, 4], "time": "19:00", "tz": "+07:00"}  # thứ Ba, thứ Sáu 19:00 giờ Việt Nam
+
+
+def schedule(t: dict) -> dict:
+    return {**DEFAULT_SCHEDULE, **(t.get("schedule") or {})}
+
+
 def set_youtube(tid: str, channel_id: str, channel_title: str) -> None:
     items = load()
     for t in items:

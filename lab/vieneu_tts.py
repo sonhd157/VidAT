@@ -18,12 +18,15 @@ def main() -> int:
 
     tts = Vieneu()
     voice = batch.get("voice") or None
+    ref = batch.get("ref_audio") or None  # giọng nhân bản từ đoạn ghi âm (cần sự đồng ý của chủ giọng)
     names = {name for _, name in tts.list_preset_voices()}
+    if ref:
+        voice = None
     if voice and voice not in names:
         print(f"ERR giọng '{voice}' không có. Có: {', '.join(sorted(names))}", flush=True)
         return 2
     for item in batch["items"]:
-        audio = tts.infer(item["text"], voice=voice)
+        audio = tts.infer(item["text"], ref_audio=ref) if ref else tts.infer(item["text"], voice=voice)
         tts.save(audio, item["out"])
         print(f"OK {item['out']}", flush=True)
     return 0

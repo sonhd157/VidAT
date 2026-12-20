@@ -23,16 +23,21 @@ Tìm ngách (niche.py)            gợi ý tìm kiếm YouTube + kết quả tì
   hoặc Phân tích (analyzer.py)  kênh đối thủ / website
         │ chọn ý tưởng
         ▼
-script   Claude viết kịch bản (Shorts 9:16 hoặc video dài 16:9: mở đầu, chương, tóm tắt, kết)
+script   Claude viết kịch bản (Shorts 9:16 hoặc video dài 16:9), dùng dàn nhân vật cố định + bài học số liệu của kênh
 review   Claude biên tập + kiểm chứng: sửa cảnh sai/rủi ro/sáo rỗng, ghi review.md (checklist cho người duyệt)
-tts      VieNeu đọc offline (giọng Thiện Minh), video dài đọc chậm hơn 10%; trộn nhạc nền có giảm âm khi có lời (nếu có music/)
+tts      VieNeu đọc offline (giọng Thiện Minh hoặc giọng nhân bản của chủ kênh); chỉ đọc lại cảnh đổi lời
 media    Google Flow: ảnh Nano Banana (0 credit) hoặc clip Veo 3.1 Lite (10 credit/8 giây), có ngân sách tổng; lỗi thì dùng ảnh thay
+qa       Claude xem từng ảnh/clip: lỗi nặng -> tự tạo lại ảnh (0 credit) / đưa clip vào checklist duyệt
 compose  HyperFrames: Ken Burns, chuyển cảnh, thẻ chương, phụ đề karaoke chữ lớn, logo kênh, nhãn AI, xuất subtitles.srt
 check    hyperframes check (vùng an toàn, tương phản)
 render   Docker -> MP4 1080p
 thumb    thumbnail 1280x720 (ảnh Flow + chữ lớn + logo)
-meta     tiêu đề, mô tả có mốc chương, nguồn tham khảo, miễn trừ, khai báo AI, gợi ý affiliate
+kit      link affiliate của chủ kênh khớp nội dung, bình luận ghim, bài cộng đồng, PDF quà tặng (video dài)
+meta     tiêu đề, mô tả có mốc chương, nguồn tham khảo, miễn trừ, khai báo AI, link video gốc (Shorts)
 publish  (tùy chọn) đăng YouTube riêng tư, đúng kênh của chủ đề chính, đặt thumbnail
+  ▼
+Hộp duyệt  người duyệt tích checklist -> tải lên riêng tư + hẹn giờ công khai theo lịch kênh; hoặc "Yêu cầu sửa"
+Hàng đợi   batch.py chạy qua đêm nhiều ý tưởng (+3 Shorts mỗi video dài); tự cập nhật bài học số liệu mỗi tuần
 ```
 
 ## 3. Chi phí cho một video (đo thực tế ngày 19-20/12/2026, Ryzen 7 5800H, Docker 6,7 GB RAM)
@@ -51,6 +56,11 @@ video. `--workers 4` nhanh hơn nhưng cần lưu tạm khoảng 2,3 GB mỗi ph
 hoặc tăng RAM cho Docker (WSL 2: khóa `memory=` trong `%UserProfile%\.wslconfig`) nếu muốn render nhanh hơn.
 
 ## 4. Lộ trình đề xuất
+
+**Đã làm (20/12/2026):** hàng đợi qua đêm + Hộp duyệt + lịch đăng + sửa theo ghi chú (mục 1), giọng nhân bản (2), QA hình
+tự động (4), Shorts dẫn về video gốc (5), vòng phản hồi số liệu (6), affiliate có kiểm soát + PDF quà tặng (9, 10).
+Còn lại: nhạc nền (3), 2-3 phương án thumbnail (7), danh sách phát (8), tiếng Anh (11), TikTok (12), ảnh tham chiếu nhân
+vật trong Flow (giữ mặt nhân vật giống hệt giữa các video, hiện mới cố định bằng mô tả chữ).
 
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"
 1. **Hàng đợi sản xuất ban đêm**: chọn 5-10 ý tưởng từ báo cáo ngách, tool chạy lần lượt qua đêm (Flow và render là
@@ -85,4 +95,5 @@ hoặc tăng RAM cho Docker (WSL 2: khóa `memory=` trong `%UserProfile%\.wslcon
 | Bị coi là nội dung hàng loạt | Không đăng dồn; mỗi video khác cấu trúc và ví dụ; giọng riêng; người biên tập thật |
 | Giao diện Flow thay đổi làm hỏng tự động hóa | Lỗi thì tự dùng ảnh thay clip; `flow_client.py` gom bộ chọn ở một chỗ để sửa nhanh |
 | Tài khoản Google bị hạn chế do tự động hóa web | Chạy vừa phải, không lách CAPTCHA, có ngân sách credit |
-| Ảnh/clip AI có chi tiết sai | Người duyệt xem hết video; lộ trình có QA hình tự động |
+| Ảnh/clip AI có chi tiết sai | Bước qa (Claude xem từng hình, tự tạo lại ảnh lỗi) + checklist bắt buộc ở Hộp duyệt |
+| Flow giới hạn lượt tạo ảnh theo ngày | Tool nhận ra "usage limit", dừng gọi Flow, dùng hình vẽ; chạy lại bước ảnh sau |

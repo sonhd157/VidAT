@@ -60,7 +60,7 @@ def main() -> None:
         slug = f"{a.slug}-short{i}"
         print(f"=== Short {i}/{len(shorts)} -> jobs/{slug}", flush=True)
         subprocess.run([sys.executable, "-u", str(ROOT / "pipeline.py"), sh["topic"], "--slug", slug, "--category", tid,
-                        "--lang", s.get("lang", "vi"), *extra], cwd=ROOT)
+                        "--lang", s.get("lang", "vi"), "--format", "short", "--parent", a.slug, *extra], cwd=ROOT)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
-STAGES = ["script", "review", "tts", "media", "compose", "check", "render", "thumb", "meta", "publish"]
+STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "meta", "publish"]
 MUSIC = ROOT / "music"  # nhạc nền tùy chọn (mp3/m4a): music/<id chủ đề>/ hoặc music/
 GAP = 0.25  # giây nghỉ giữa các cảnh
 VOICES = {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AriaNeural"}
@@ -200,6 +200,16 @@ def stage_script(job: Path, args) -> None:
             prompt += (f"\n\nVideo thuộc kênh chủ đề \"{cat['name']}\"."
                        + (f" Định hướng kênh: {cat['desc']}" if cat.get("desc") else "")
                        + " Giữ đúng ngách, khán giả và giọng điệu của kênh.")
+            from analytics import insights_text
+
+            if cat.get("cast"):
+                prompt += ("\n\nBẢN SẮC HÌNH ẢNH CỐ ĐỊNH CỦA KÊNH (bắt buộc): dùng ĐÚNG phong cách và dàn nhân vật hư cấu dưới đây, "
+                           "không tự đặt phong cách/nhân vật mới; mỗi image_prompt/flow_prompt gọi nhân vật bằng TÊN và giữ "
+                           "nguyên ngoại hình, trang phục đã mô tả. Trường \"style\" chép nguyên văn đoạn này:\n" + cat["cast"])
+            lessons = insights_text(cat["id"])
+            if lessons:
+                prompt += "\n\n" + lessons
+                log("  áp dụng bài học từ số liệu kênh (topics/<id>/insights.md)")
         log("Gọi Claude Code (subscription) viết kịch bản...")
         last = ""
         for attempt in range(1, 3):
@@ -218,6 +228,9 @@ def stage_script(job: Path, args) -> None:
     data["lang"] = args.lang
     data["format"] = args.format
     data["visual"] = args.visual if args.format == "long" else ("image" if args.images else "svg")
+    cat = T.get(args.category)
+    if cat and cat.get("cast"):
+        data["style"] = cat["cast"]  # bản sắc hình cố định của kênh, không để mỗi video một kiểu
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"Script: {len(data['scenes'])} cảnh -> {out.name}")
 
@@ -262,6 +275,11 @@ def stage_review(job: Path, args) -> None:
                                                        "big": sc.get("big", "")} for k, sc in enumerate(script["scenes"], 1)]}
     prompt = REVIEW_PROMPT.format(channel=cat["name"] if cat else "của tôi", mine=mine,
                                   script=json.dumps(slim, ensure_ascii=False, indent=1))
+    rn = script.get("reviewer_note")
+    if rn:  # vòng sửa theo ghi chú người duyệt: không viết lại cả bài
+        prompt += (f"\n\nLƯU Ý: người duyệt vừa yêu cầu \"{rn['note']}\" và các cảnh {rn['scenes']} đã được sửa theo đó. "
+                   "Giữ nguyên ý người duyệt. CHỈ đưa vào \"revised\" cảnh có lỗi sai sự thật, rủi ro an toàn/chính sách; "
+                   "KHÔNG sửa văn phong hay viết lại các cảnh khác.")
     log("Claude Code biên tập + kiểm chứng kịch bản...")
     rv = None
     for attempt in range(1, 3):
@@ -297,6 +315,7 @@ def stage_review(job: Path, args) -> None:
     if rv.get("title") and not str(rv["title"]).startswith("("):
         script["title"] = rv["title"]
     script["reviewed"] = True
+    script.pop("reviewer_note", None)
     script["review"] = {"verdict": rv.get("verdict"), "score": rv.get("score"), "disclaimer": rv.get("disclaimer", ""),
                         "sources": rv.get("sources", [])}
     script = validate_script(script)
@@ -400,7 +419,8 @@ def vieneu_all(texts: list[str], voice: str, rate: str, audio: Path) -> None:
     """Đọc mọi cảnh bằng VieNeu-TTS (venv-vieneu, nạp mô hình 1 lần) -> sN.mp3."""
     if not VIENEU_PY.exists():
         raise SystemExit(f"Chưa cài VieNeu ({VIENEU_PY}). Xem README (mục Giọng đọc).")
-    batch = {"voice": voice, "items": [{"text": t, "out": str(audio / f"s{i}.wav")} for i, t in enumerate(texts)
+    batch = {"voice": None if voice.startswith("ref=") else voice,
+             "ref_audio": voice[4:] if voice.startswith("ref=") else None, "items": [{"text": t, "out": str(audio / f"s{i}.wav")} for i, t in enumerate(texts)
                                        if not (audio / f"s{i}.mp3").exists()]}
     bf = audio / "vieneu-batch.json"
     bf.write_text(json.dumps(batch, ensure_ascii=False), encoding="utf-8")
@@ -438,7 +458,10 @@ def stage_tts(job: Path, args) -> None:
     prev = eng_file.read_text(encoding="utf-8").strip() if eng_file.exists() else ""
 
     edge_id = f"edge:{args.voice or VOICES[lang]}"
-    offline_id = f"vieneu:{args.vieneu_voice}" if lang == "vi" else "kokoro"
+    cat = T.get(getattr(args, "category", None)) or {}
+    ref = cat.get("voice_ref") if lang == "vi" and cat.get("voice_ref") and Path(cat["voice_ref"]).exists() else None
+    vn_voice = f"ref={ref}" if ref and args.vieneu_voice == VIENEU_DEFAULT else args.vieneu_voice
+    offline_id = f"vieneu:{vn_voice}" if lang == "vi" else "kokoro"
     mode = args.tts
     if lang != "vi" and mode in ("vieneu", "piper"):
         mode = "auto" if mode == "vieneu" else mode
@@ -459,6 +482,15 @@ def stage_tts(job: Path, args) -> None:
         for f in audio.glob("s*.mp3"):
             f.unlink()
         prev = ""
+    said = audio / "texts.json"  # lời đã đọc: cảnh nào sửa lời (biên tập/yêu cầu sửa) thì đọc lại đúng cảnh đó
+    if said.exists():
+        old = json.loads(said.read_text(encoding="utf-8"))
+        for i, t in enumerate(texts):
+            if i >= len(old) or old[i] != t:
+                (audio / f"s{i}.mp3").unlink(missing_ok=True)
+        for f in audio.glob("s*.mp3"):
+            if f.stem[1:].isdigit() and int(f.stem[1:]) >= len(texts):
+                f.unlink()
     if prev and not any(missing(i) for i in range(len(texts))):
         engine = prev
         log(f"  dùng lại giọng đã có ({engine})")
@@ -492,6 +524,7 @@ def stage_tts(job: Path, args) -> None:
                 for f in audio.glob("s*.mp3"):
                     f.unlink()
     eng_file.write_text(engine, encoding="utf-8")
+    said.write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
 
     long = script.get("format") == "long"
     gap = 0.55 if long else GAP
@@ -574,7 +607,7 @@ def stage_media(job: Path, args) -> None:
     if args.no_flow:
         log(f"--no-flow: bỏ qua {len(todo)} mục Flow, cảnh đó dùng hình vẽ")
         return
-    from flow_client import FlowSession, FlowNeedsUser, FlowBudgetError
+    from flow_client import FlowSession, FlowNeedsUser, FlowBudgetError, FlowQuotaError
 
     n_vid = sum(1 for t in todo if t[0] == "video")
     log(f"Flow: {len(todo) - n_vid} ảnh (0 credit) + {n_vid} clip (model {args.video_model}, "
@@ -586,7 +619,11 @@ def stage_media(job: Path, args) -> None:
         left = fs.credits_left()
         if left is not None:
             log(f"  credit Flow còn: {left}")
+        quota = None
         for kind, i, prompt, out in todo:
+            if quota:
+                failed.append(i)
+                continue
             try:
                 if kind == "video":
                     try:
@@ -599,6 +636,10 @@ def stage_media(job: Path, args) -> None:
                 fs.make_image(prompt, out)
             except FlowNeedsUser:
                 raise
+            except FlowQuotaError as e:
+                quota = str(e)
+                failed.append(i)
+                log(f"  ⚠ {e} -> các cảnh còn lại dùng hình vẽ; chạy lại từ bước Ảnh/clip Flow khi Flow hết hạn chế")
             except Exception as e:  # noqa: BLE001
                 log(f"  cảnh {i} ({kind}) lỗi: {str(e).splitlines()[0]}")
                 try:
@@ -613,6 +654,13 @@ def stage_media(job: Path, args) -> None:
         log(f"Flow: dùng khoảng {fs.spent} credit")
     if failed:
         log(f"Các cảnh {failed} không có media Flow, sẽ dùng hình vẽ thay thế")
+
+
+def stage_qa(job: Path, args) -> None:
+    """Claude kiểm tra ảnh/clip AI, tự tạo lại ảnh lỗi nặng (xem qa.py)."""
+    import qa
+
+    qa.run_qa(job, args, log=log, run=run, extract_json=extract_json, category=T.get(args.category))
 
 
 # ---------------------------------------------------------------- stage 3: compose
@@ -844,6 +892,28 @@ def chapters(script: dict, timing: dict) -> list[str]:
     return [f"{t // 60:02d}:{t % 60:02d} {name}" for t, name in marks]
 
 
+def stage_kit(job: Path, args) -> None:
+    """Bộ kiếm tiền: link affiliate của bạn, bình luận ghim, bài cộng đồng, PDF quà tặng (xem monetize.py)."""
+    if getattr(args, "no_kit", False):
+        log("Bỏ qua bộ kiếm tiền (--no-kit)")
+        return
+    import monetize
+    from analyzer import ask_claude
+
+    monetize.build_kit(job, T.get(args.category), log=log, ask_claude=ask_claude)
+
+
+def parent_of(job: Path) -> tuple[str | None, str | None]:
+    """(url, tiêu đề) video dài gốc nếu job là Short cắt từ nó và video gốc đã đăng."""
+    f = job / "job.json"
+    par = json.loads(f.read_text(encoding="utf-8")).get("parent") if f.exists() else None
+    pm = JOBS / (par or "") / "meta.json"
+    if not par or not pm.exists():
+        return None, None
+    m = json.loads(pm.read_text(encoding="utf-8"))
+    return m.get("youtube", {}).get("url"), m.get("title")
+
+
 def stage_meta(job: Path, args) -> None:
     s = json.loads((job / "script.json").read_text(encoding="utf-8"))
     used_flow = any((job / d).exists() and any((job / d).iterdir()) for d in ("img", "flow"))
@@ -865,6 +935,13 @@ def stage_meta(job: Path, args) -> None:
         desc += "\n\nTham khảo: " + "; ".join(srcs) + "."
     if rev.get("disclaimer"):
         desc += "\n\n" + rev["disclaimer"]
+    kit = json.loads((job / "kit.json").read_text(encoding="utf-8")) if (job / "kit.json").exists() else {}
+    import monetize
+
+    purl, ptitle = parent_of(job)
+    extra = monetize.description_extras(job, kit, purl, ptitle)
+    if extra:
+        desc += "\n\n" + extra
     meta = {
         "title": s["title"][:100],
         "description": desc + f"\n\nNội dung có sử dụng AI hỗ trợ ({parts}).",
@@ -877,6 +954,13 @@ def stage_meta(job: Path, args) -> None:
     }
     if (job / "thumbnail.jpg").exists():
         meta["thumbnail"] = "thumbnail.jpg"
+    for k in ("pinned_comment", "community_post", "poll"):
+        if kit.get(k):
+            meta[k] = kit[k]
+    if kit.get("pdf"):
+        meta["handout_pdf"] = kit["pdf"]
+    if kit.get("affiliate"):
+        meta["affiliate_links"] = kit["affiliate"]
     if (job / "subtitles.srt").exists():
         meta["subtitles"] = "subtitles.srt"
     if s.get("products"):
@@ -886,6 +970,11 @@ def stage_meta(job: Path, args) -> None:
     old = json.loads((job / "meta.json").read_text(encoding="utf-8")) if (job / "meta.json").exists() else {}
     if old.get("youtube"):  # đã đăng: không làm mất link/trạng thái
         meta["youtube"], meta["status"] = old["youtube"], old.get("status", meta["status"])
+    if (job / "qa.json").exists():
+        q = json.loads((job / "qa.json").read_text(encoding="utf-8"))
+        meta["qa"] = {"summary": q.get("summary", ""), "file": "qa.md"}
+    if old.get("approval"):  # dựng lại sau khi sửa: về "chờ duyệt", giữ lịch sử ghi chú
+        meta["approval"] = {"status": "pending", "history": old["approval"].get("history", [])}
     cat = T.get(T.job_category(job))
     if cat:
         meta["category"] = {"id": cat["id"], "name": cat["name"]}
@@ -913,8 +1002,84 @@ def stage_publish(job: Path, args) -> None:
             log(f"ĐĂNG YOUTUBE LỖI: {e}")
 
 
-FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "compose": stage_compose,
-         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "meta": stage_meta, "publish": stage_publish}
+FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "qa": stage_qa, "compose": stage_compose,
+         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "kit": stage_kit, "meta": stage_meta,
+         "publish": stage_publish}
+
+
+# Hai tiến trình (giao diện + hàng đợi qua đêm) không được dùng chung Chrome Flow hay render Docker cùng lúc.
+LOCK_OF = {"media": "flow", "qa": "flow", "render": "render"}
+
+
+class resource_lock:
+    def __init__(self, name: str | None):
+        self.f = JOBS / f".lock-{name}" if name else None
+
+    def __enter__(self):
+        if not self.f:
+            return self
+        waited = 0
+        while True:
+            try:
+                fd = os.open(self.f, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                return self
+            except FileExistsError:
+                try:
+                    pid = int(self.f.read_text() or 0)
+                except (OSError, ValueError):
+                    pid = 0
+                if not pid_alive(pid):
+                    self.f.unlink(missing_ok=True)
+                    continue
+                if waited % 300 == 0:
+                    log(f"  đợi tiến trình khác dùng xong {self.f.stem[6:]} (pid {pid})...")
+                time.sleep(5)
+                waited += 5
+
+    def __exit__(self, *exc):
+        if self.f:
+            self.f.unlink(missing_ok=True)
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        return str(pid) in r.stdout
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+# tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
+PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
+           "video_model", "no_review", "no_qa", "no_kit", "no_music", "music_volume", "images", "no_flow", "flow", "max_credits",
+           "style", "transition"]
+
+
+def remember_opts(job: Path, args, ap) -> None:
+    """Giá trị không nhập trên dòng lệnh (= mặc định) lấy từ lần chạy trước của job; rồi lưu lại vào job.json."""
+    f = job / "job.json"
+    d = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    saved = d.get("opts", {})
+    sp = job / "script.json"
+    if not saved and sp.exists():  # job cũ chưa lưu tùy chọn: lấy định dạng từ kịch bản
+        sc = json.loads(sp.read_text(encoding="utf-8"))
+        saved = {k: v for k, v in (("format", sc.get("format")), ("visual", sc.get("visual")),
+                                   ("lang", sc.get("lang"))) if v}
+    for k in PERSIST:
+        if k in saved and getattr(args, k) == ap.get_default(k):
+            setattr(args, k, saved[k])
+    if args.format == "long" and args.rate == "+0%":
+        args.rate = "-10%"
+    d["opts"] = {k: getattr(args, k) for k in PERSIST}
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def main() -> None:
@@ -939,6 +1104,9 @@ def main() -> None:
     ap.add_argument("--video-model", default="Veo 3.1 - Lite", help="model clip Flow (Veo 3.1 - Lite: 10 credit/8s)")
     ap.add_argument("--workers", default="auto", help="số luồng render; >1 nhanh hơn nhưng lưu tạm mọi khung hình (~2,3 GB mỗi phút 1080p) nên cần nhiều ổ trống")
     ap.add_argument("--no-review", action="store_true", help="bỏ bước biên tập/kiểm chứng bằng Claude")
+    ap.add_argument("--no-kit", action="store_true", help="bỏ bộ kiếm tiền (bình luận ghim, PDF, affiliate)")
+    ap.add_argument("--parent", help="(nội bộ) slug video dài gốc khi đây là Short cắt từ nó")
+    ap.add_argument("--no-qa", action="store_true", help="bỏ bước Claude kiểm tra ảnh/clip AI")
     ap.add_argument("--no-music", action="store_true", help="không trộn nhạc nền (music/)")
     ap.add_argument("--music-volume", type=float, default=0.14, help="âm lượng nhạc nền (0-1)")
     ap.add_argument("--no-images", dest="images", action="store_false", help="không tạo ảnh nhân vật bằng Flow")
@@ -955,6 +1123,8 @@ def main() -> None:
                     help="phong cách phụ đề")
     ap.add_argument("--transition", choices=["mix", "fade", "push", "zoom", "flash", "leak", "slide"], default="mix",
                     help="chuyển cảnh (mix: luân phiên)")
+    ap.add_argument("--shorts-after", action="store_true",
+                    help="video dài: làm xong thì cắt thêm 3 Shorts dẫn về video gốc (shorts_from_long.py)")
     ap.add_argument("--category", help="id chủ đề chính (topics.py list); video chỉ đăng lên kênh của chủ đề này")
     ap.add_argument("--upload", choices=["youtube"], action="append",
                     help="tự đăng sau khi xong (YouTube, API chính thức; cần youtube_upload.py auth một lần)")
@@ -974,6 +1144,7 @@ def main() -> None:
         args.slug = slugify(args.topic)
     job = JOBS / args.slug
     job.mkdir(parents=True, exist_ok=True)
+    remember_opts(job, args, ap)
     if args.from_stage != "script" and not (job / "script.json").exists() and not args.script:
         raise SystemExit(f"Chưa có {job / 'script.json'}")
     if args.from_stage == "script" and not (args.topic or args.script) and (job / "script.json").exists():
@@ -990,12 +1161,24 @@ def main() -> None:
         T.set_job_category(job, args.category)
     else:
         args.category = T.job_category(job)
+    if args.parent:
+        jf = job / "job.json"
+        jd = json.loads(jf.read_text(encoding="utf-8")) if jf.exists() else {}
+        jd["parent"] = args.parent
+        jf.write_text(json.dumps(jd, ensure_ascii=False, indent=2), encoding="utf-8")
     cat = T.get(args.category)
     log(f"Job: {job}" + (f"  |  chủ đề chính: {cat['name']}" if cat else "  |  chưa gắn chủ đề chính"))
     for st in stages:
         log(f"== {st}")
-        FUNCS[st](job, args)
+        with resource_lock(LOCK_OF.get(st)):
+            FUNCS[st](job, args)
     log("XONG")
+    if args.shorts_after and not args.only_stage and args.format == "long":
+        log("== Cắt 3 Shorts dẫn về video này")
+        extra = ["--tts", args.tts, "--vieneu-voice", args.vieneu_voice, "--style", args.style,
+                 "--transition", args.transition] + (["--no-review"] if args.no_review else [])
+        subprocess.run([sys.executable, "-u", str(Path(__file__).resolve().parent / "shorts_from_long.py"), args.slug,
+                        "--count", "3", "--", *extra])
 
 
 if __name__ == "__main__":

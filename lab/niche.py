@@ -247,6 +247,11 @@ def main() -> None:
     mine = ""
     if cat:
         mine = f"Kênh của chủ kênh: \"{cat['name']}\"." + (f" Định hướng: {cat['desc']}" if cat.get("desc") else "")
+        from analytics import insights_text
+
+        lessons = insights_text(cat["id"], 1800)
+        if lessons:
+            mine += "\n" + lessons + "\nƯu tiên ý tưởng giống video đã tốt của kênh, tránh kiểu đã kém."
     prompt = PROMPT.format(lang_name={"vi": "Việt Nam", "en": "quốc tế (tiếng Anh)"}[args.lang], seeds=", ".join(seeds),
                            mine=mine, n_ideas=args.ideas, data=json.dumps(compact, ensure_ascii=False, indent=1))
     log("Claude Code đang tổng hợp chiến lược ngách...")

@@ -30,7 +30,8 @@ JOBS = ROOT / "jobs"
 CLIENT_SECRET = ROOT / "client_secret.json"
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly",
+          "https://www.googleapis.com/auth/yt-analytics.readonly"]  # chỉ đọc số liệu kênh (analytics.py)
 CATEGORY = {"education": "27", "people": "22", "howto": "26", "entertainment": "24", "science": "28"}
 
 

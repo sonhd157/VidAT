@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
@@ -20,6 +21,7 @@ import gradio as gr  # noqa: E402
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
+import review_desk as R  # noqa: E402
 JOBS = ROOT / "jobs"
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 BRAND_FILE = ROOT / "brand.json"
@@ -42,8 +44,9 @@ def vieneu_voices() -> list[tuple[str, str]]:
 STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
 FMT_CHOICES = {"Shorts 9:16 (~30-45 giây)": "short", "Video dài 16:9 (có chương, thumbnail)": "long"}
 VISUAL_CHOICES = {"Ảnh Flow + hiệu ứng (0 credit)": "image", "Chủ yếu clip Flow (tốn credit)": "video"}
-STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow",
-            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "meta": "Metadata",
+STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "qa": "Kiểm tra hình AI",
+            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền",
+            "meta": "Metadata",
             "publish": "Đăng"}
 PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
                    "Công khai": "public"}
@@ -169,7 +172,7 @@ def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, 
         a += ["--format", "long", "--minutes", str(float(minutes)), "--visual", VISUAL_CHOICES.get(visual, "image"),
               "--flow-budget", str(int(budget or 0))]
     if not review_on:
-        a.append("--no-review")
+        a += ["--no-review", "--no-qa"]
     return a
 
 
@@ -443,6 +446,289 @@ def run_analysis(cat, url, n_ideas, lang):
         yield "⏳ " + line, "", gr.update(), gr.update()
 
 
+# ---------------------------------------------------------------- hộp duyệt
+def inbox_update(cat):
+    items = R.inbox(cat)
+    return gr.update(choices=items, value=items[0][1] if items else None), \
+        (f"**{len(items)} video** đang chờ bạn." if items else "Không có video nào chờ duyệt.")
+
+
+def review_open(slug, cat):
+    """video, thumbnail, tiêu đề, mô tả, hashtag, checklist, khung giờ, ghi chú."""
+    if not slug:
+        return None, None, "", "", "", gr.update(choices=[], value=[]), gr.update(choices=[], value=None), ""
+    job = R.JOBS / slug
+    meta = R.meta_of(job)
+    v = job / f"{slug}.mp4"
+    th = job / meta["thumbnail"] if meta.get("thumbnail") else None
+    items = R.checklist(job)
+    done = [x for x in meta.get("approval", {}).get("checked", []) if x in items]
+    slots = R.free_slots(cat) if cat else []
+    cur = meta.get("approval", {}).get("slot")
+    if cur and cur not in slots:
+        slots = [cur] + slots
+    rv = meta.get("review", {})
+    qa = meta.get("qa", {})
+    info = [f"**Trạng thái:** {R.state(job)}"]
+    if rv:
+        info.append(f"**Biên tập/kiểm chứng:** {rv.get('verdict')} ({rv.get('score')}/10)")
+    if qa:
+        info.append(f"**Kiểm tra hình AI:** {qa.get('summary', '')}")
+    hist = meta.get("approval", {}).get("history", [])
+    if hist:
+        info.append("**Lần sửa trước:** " + " | ".join(h["note"][:80] for h in hist[-3:]))
+    if meta.get("pinned_comment"):
+        info.append(f"**Bình luận ghim (dán sau khi đăng):** {meta['pinned_comment']}")
+    if meta.get("community_post"):
+        poll = " / ".join(meta.get("poll") or [])
+        info.append(f"**Bài đăng cộng đồng:** {meta['community_post']}" + (f" *(bình chọn: {poll})*" if poll else ""))
+    if meta.get("handout_pdf"):
+        info.append(f"**Quà tặng PDF:** `{job / meta['handout_pdf']}` (tải lên Drive/bài cộng đồng, dán link vào mô tả)")
+    if meta.get("affiliate_links"):
+        info.append("**Link affiliate đã chèn:** " + ", ".join(a["name"] for a in meta["affiliate_links"]))
+    elif meta.get("affiliate_ideas"):
+        info.append("**Gợi ý sản phẩm (chưa có link của bạn):** " + "; ".join(meta["affiliate_ideas"][:4]))
+    return (str(v) if v.exists() else None, str(th) if th and th.exists() else None, meta.get("title", ""),
+            meta.get("description", ""), " ".join(meta.get("hashtags", [])),
+            gr.update(choices=items, value=done), gr.update(choices=[(R.slot_label(x), x) for x in slots],
+                                                            value=cur or (slots[0] if slots else None)),
+            "\n\n".join(info))
+
+
+def review_save_text(slug, title, desc, tags):
+    if not slug:
+        return "Chọn video trước."
+    job = R.JOBS / slug
+    meta = R.meta_of(job)
+    meta["title"], meta["description"] = (title or "").strip()[:100], (desc or "").strip()
+    meta["hashtags"] = [t if t.startswith("#") else f"#{t}" for t in (tags or "").split() if t.strip("#")]
+    R.save_meta(job, meta)
+    return "✅ Đã lưu tiêu đề/mô tả/hashtag."
+
+
+def review_approve(slug, cat, checked, slot, title, desc, tags):
+    if not slug:
+        return "Chọn video trước.", gr.update(), ""
+    review_save_text(slug, title, desc, tags)
+    msg = R.approve(slug, checked or [], slot)
+    upd, count = inbox_update(cat)
+    return msg, upd, count
+
+
+def review_fix(slug, note, cat):
+    note = (note or "").strip()
+    if not slug or len(note) < 5:
+        yield "", "Chọn video và ghi rõ cần sửa gì (ít nhất vài chữ).", gr.update(), ""
+        return
+    if not docker_ok():
+        yield "", "⛔ Docker Desktop chưa chạy.", gr.update(), ""
+        return
+    log = []
+    for line in stream([str(PY), "-u", "revise.py", slug, note]):
+        if line.startswith("__EXIT__"):
+            ok = line == "__EXIT__0"
+            upd, count = inbox_update(cat)
+            yield "\n".join(log[-300:]), ("✅ Đã sửa và dựng lại; video quay về hàng chờ duyệt." if ok
+                                          else "❌ Sửa lỗi, xem log."), upd, count
+            return
+        log.append(line)
+        yield "\n".join(log[-300:]), "⏳ Đang sửa theo ghi chú…", gr.update(), ""
+
+
+# ---------------------------------------------------------------- hàng đợi qua đêm
+BATCH_LOCK = JOBS / ".batch.json"
+
+
+def batch_running() -> dict | None:
+    if not BATCH_LOCK.exists():
+        return None
+    d = json.loads(BATCH_LOCK.read_text(encoding="utf-8"))
+    r = subprocess.run(["tasklist", "/FI", f"PID eq {d.get('pid', 0)}", "/NH"], capture_output=True, text=True,
+                       creationflags=NOWIN)
+    return d if str(d.get("pid")) in r.stdout else None
+
+
+def queue_ideas(report):
+    f = ANALYSIS / (report or "") / "analysis.json"
+    if not report or not f.exists():
+        return gr.update(choices=[], value=[])
+    ideas = json.loads(f.read_text(encoding="utf-8")).get("ideas", [])
+    ch = []
+    for i in ideas:
+        name = i.get("topic") or i.get("title")
+        if name:
+            tag = f" ({i['format']}{', ' + str(i['minutes']) + ' phút' if i.get('minutes') and str(i.get('format','')).startswith('long') else ''})" \
+                if i.get("format") else ""
+            ch.append((name + tag, name))
+    return gr.update(choices=ch, value=[])
+
+
+def queue_start(cat, report, picked, start_at, shorts_too, lang, tts, vieneu_voice, style, transition, review_on):
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    if not picked:
+        return "Chọn ít nhất một ý tưởng."
+    if batch_running():
+        return "⛔ Đang có một hàng đợi chạy. Đợi nó xong (xem trạng thái bên dưới)."
+    ideas = {}
+    f = ANALYSIS / (report or "") / "analysis.json"
+    if f.exists():
+        ideas = {(i.get("topic") or i.get("title")): i for i in json.loads(f.read_text(encoding="utf-8")).get("ideas", [])}
+    import batch as B
+
+    items = [{"topic": p, "args": B.idea_args(ideas.get(p, {}))} for p in picked]
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    qf = JOBS / f"batch-{stamp}.queue.json"
+    qf.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    extra = ["--lang", lang, "--tts", TTS_CHOICES.get(tts, "vieneu"), "--style", STYLE_CHOICES.get(style, "karaoke"),
+             "--transition", TRANS_CHOICES.get(transition, "mix")]
+    if vieneu_voice:
+        extra += ["--vieneu-voice", vieneu_voice]
+    if not review_on:
+        extra += ["--no-review", "--no-qa"]
+    if shorts_too:
+        extra.append("--shorts-after")
+    cmd = [str(PY), "-u", "batch.py", "--topics-json", str(qf), "--category", cat]
+    if (start_at or "").strip():
+        if not re.fullmatch(r"\d{1,2}:\d{2}", start_at.strip()):
+            return "Giờ bắt đầu dạng HH:MM, ví dụ 23:00."
+        cmd += ["--start-at", start_at.strip()]
+    cmd += ["--", *extra]
+    logf = JOBS / f"batch-{stamp}.log"
+    flags = NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    with logf.open("w", encoding="utf-8") as out:
+        p = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             creationflags=flags)
+    BATCH_LOCK.write_text(json.dumps({"pid": p.pid, "log": logf.name, "count": len(items), "category": cat,
+                                      "started": stamp}), encoding="utf-8")
+    when = f"lúc {start_at.strip()}" if (start_at or "").strip() else "ngay"
+    return (f"✅ Đã xếp {len(items)} video vào hàng đợi, bắt đầu {when}. Hàng đợi chạy ngầm, tắt giao diện cũng không sao "
+            f"(nhưng đừng tắt máy). Nhật ký: `jobs\\{logf.name}`")
+
+
+def queue_status():
+    d = batch_running()
+    logs = sorted(JOBS.glob("batch-*.log"), key=lambda f: f.stat().st_mtime) if JOBS.exists() else []
+    if not logs:
+        return "Chưa có hàng đợi nào."
+    tail = logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+    keep = [l for l in tail if re.search(r"\] (===|XONG|LỖI|Hàng đợi|Hết hàng|Hẹn|Việc của bạn)", l)][-12:]
+    head = f"**Đang chạy** (pid {d['pid']}, {d['count']} video)" if d else "**Không có hàng đợi đang chạy.** Lần gần nhất:"
+    return head + "\n```\n" + "\n".join(keep or tail[-8:]) + "\n```"
+
+
+def queue_stop():
+    d = batch_running()
+    if not d:
+        return "Không có hàng đợi đang chạy."
+    subprocess.run(["taskkill", "/PID", str(d["pid"]), "/T", "/F"], capture_output=True, creationflags=NOWIN)
+    BATCH_LOCK.unlink(missing_ok=True)
+    for lk in JOBS.glob(".lock-*"):
+        lk.unlink(missing_ok=True)
+    return "Đã dừng hàng đợi (video đang làm dở có thể chạy lại từ Thư viện)."
+
+
+# ---------------------------------------------------------------- số liệu kênh -> bài học
+def insights_view(tid):
+    f = T.ASSETS / (tid or "") / "insights.md"
+    return f.read_text(encoding="utf-8") if tid and f.exists() else \
+        "*Chưa có bài học. Cần kênh đã kết nối và ít nhất 3 video đã đăng qua tool.*"
+
+
+def insights_learn(tid):
+    if not T.get(tid):
+        yield "Chọn chủ đề trước."
+        return
+    log = []
+    for line in stream([str(PY), "-u", "analytics.py", "learn", tid]):
+        if line.startswith("__EXIT__"):
+            yield "\n".join(log[-6:]) + "\n\n" + insights_view(tid)
+            return
+        log.append(line)
+        yield "⏳ " + line
+
+
+# ---------------------------------------------------------------- bản sắc kênh: nhân vật cố định + giọng riêng
+def affiliate_view(tid):
+    rows = [[a.get("name", ""), a.get("url", ""), a.get("keywords", "")] for a in (T.get(tid) or {}).get("affiliate_links", [])]
+    return rows or [["", "", ""]]
+
+
+def affiliate_save(tid, rows):
+    if not T.get(tid):
+        return "Chọn hoặc lưu chủ đề trước."
+    vals = rows.values.tolist() if hasattr(rows, "values") else (rows or [])
+    links = []
+    for r in vals:
+        name, url, kw = (str(x or "").strip() for x in (list(r) + ["", "", ""])[:3])
+        if name and url:
+            if not re.match(r"https?://", url):
+                return f"⛔ Link của '{name}' phải bắt đầu bằng http:// hoặc https://"
+            links.append({"name": name, "url": url, "keywords": kw or name})
+    T.update_fields(tid, affiliate_links=links or None)
+    return f"✅ Đã lưu {len(links)} link. Video mới tự chèn link có từ khóa khớp lời đọc (kèm câu công khai affiliate)."
+
+
+def identity_view(tid):
+    t = T.get(tid) or {}
+    v = t.get("voice_ref")
+    return t.get("cast", ""), (v if v and Path(v).exists() else None), bool(v)
+
+
+def identity_from_latest(tid):
+    """Lấy phong cách + nhân vật từ video gần nhất của chủ đề làm bản sắc cố định."""
+    jobs = sorted((d for d in JOBS.iterdir() if (d / "script.json").exists() and T.job_category(d) == tid),
+                  key=lambda d: d.stat().st_mtime, reverse=True) if JOBS.exists() else []
+    for d in jobs:
+        st = json.loads((d / "script.json").read_text(encoding="utf-8")).get("style", "")
+        if len(st) > 40:
+            return st
+    return gr.update()
+
+
+def identity_save(tid, cast, voice, consent):
+    if not T.get(tid):
+        return "Chọn hoặc lưu chủ đề trước."
+    fields = {"cast": (cast or "").strip() or None}
+    msg = ["✅ Đã lưu phong cách/nhân vật cố định." if fields["cast"] else "Đã bỏ phong cách cố định."]
+    if voice and voice != (T.get(tid) or {}).get("voice_ref"):
+        if not consent:
+            return "⛔ Tích ô xác nhận đây là giọng của bạn (hoặc đã có sự đồng ý của chủ giọng) trước khi lưu giọng."
+        dest = T.ASSETS / tid / "voice.wav"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", voice, "-t", "12", "-ac", "1", "-ar", "24000", str(dest)],
+                           capture_output=True, text=True, creationflags=NOWIN)
+        if r.returncode:
+            return f"⛔ Không đọc được file giọng: {r.stderr[:200]}"
+        fields["voice_ref"] = str(dest)
+        msg.append("✅ Đã lưu giọng mẫu (tối đa 12 giây đầu). Video mới của kênh dùng giọng này khi chọn VieNeu, giọng Thiện Minh.")
+    elif not voice and (T.get(tid) or {}).get("voice_ref"):
+        fields["voice_ref"] = None
+        msg.append("Đã bỏ giọng riêng, quay về giọng VieNeu có sẵn.")
+    T.update_fields(tid, **fields)
+    return " ".join(msg)
+
+
+# ---------------------------------------------------------------- lịch đăng của kênh
+DAY_CHOICES = [(R.DAYS_VI[i], i) for i in range(7)]
+
+
+def schedule_view(tid):
+    t = T.get(tid)
+    sch = T.schedule(t or {})
+    return gr.update(value=sch["days"]), sch["time"]
+
+
+def schedule_save(tid, days, hhmm):
+    if not T.get(tid):
+        return "Chọn hoặc lưu chủ đề trước."
+    if not re.fullmatch(r"\d{1,2}:\d{2}", (hhmm or "").strip()) or not days:
+        return "Chọn ít nhất một ngày và giờ dạng HH:MM."
+    T.update_fields(tid, schedule={"days": sorted(int(d) for d in days), "time": hhmm.strip(), "tz": "+07:00"})
+    nxt = R.free_slots(tid, 3)
+    return "✅ Đã lưu lịch đăng. Khung trống sắp tới: " + ", ".join(R.slot_label(x) for x in nxt)
+
+
 def use_idea(idea, report):
     """Điền ý tưởng sang tab Tạo video; ý tưởng từ báo cáo ngách có sẵn định dạng/độ dài thì chọn luôn."""
     fmt_u, min_u = gr.update(), gr.update()
@@ -528,7 +814,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             minutes = gr.Slider(1, 12, value=8, step=0.5, label="Độ dài video dài (phút)")
             visual = gr.Radio(list(VISUAL_CHOICES), value=list(VISUAL_CHOICES)[0], label="Hình ảnh (video dài)")
             budget = gr.Number(value=300, label="Ngân sách credit Flow cả video", precision=0)
-            review_on = gr.Checkbox(value=True, label="Biên tập + kiểm chứng bằng Claude")
+            review_on = gr.Checkbox(value=True, label="Biên tập, kiểm chứng và kiểm tra hình bằng Claude")
         with gr.Row():
             style = gr.Dropdown(list(STYLE_CHOICES), value=list(STYLE_CHOICES)[0], label="Phong cách phụ đề")
             transition = gr.Dropdown(list(TRANS_CHOICES), value=list(TRANS_CHOICES)[0], label="Chuyển cảnh")
@@ -551,6 +837,44 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             note = gr.Markdown()
             go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on],
                      [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
+
+        with gr.Tab("Duyệt", id="review"):
+            gr.Markdown("Video làm xong (kể cả từ hàng đợi qua đêm) nằm ở đây. Xem video, **tích từng mục kiểm tra**, chỉnh tiêu "
+                        "đề nếu cần rồi bấm **Duyệt**: video được tải lên kênh của chủ đề ở chế độ riêng tư và tự công khai đúng "
+                        "khung giờ đã chọn. Chưa ưng thì ghi chú và bấm **Yêu cầu sửa**: tool tự sửa, dựng lại và đưa về đây.")
+            with gr.Row():
+                r_sel = gr.Dropdown(choices=R.inbox(_tc[0][1] if _tc else None), label="Video chờ duyệt", scale=4)
+                r_open = gr.Button("Mở", variant="primary", scale=1)
+                r_refresh = gr.Button("Làm mới", scale=1)
+            r_count = gr.Markdown()
+            with gr.Row():
+                with gr.Column(scale=3):
+                    r_video = gr.Video(label="Video", height=430)
+                    r_thumb = gr.Image(label="Thumbnail", height=200, interactive=False)
+                with gr.Column(scale=2):
+                    r_info = gr.Markdown()
+                    r_title = gr.Textbox(label="Tiêu đề", buttons=["copy"])
+                    r_desc = gr.Textbox(label="Mô tả", lines=6, buttons=["copy"])
+                    r_tags = gr.Textbox(label="Hashtag", buttons=["copy"])
+                    r_savet = gr.Button("Lưu tiêu đề/mô tả", size="sm")
+            r_check = gr.CheckboxGroup(choices=[], label="Checklist bắt buộc (biên tập + kiểm tra hình): tích khi đã tự kiểm")
+            with gr.Row():
+                r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
+                r_ok = gr.Button("Duyệt & xếp lịch đăng", variant="primary", scale=1)
+            with gr.Row():
+                r_note = gr.Textbox(label="Cần sửa gì? (vd: cảnh 12 bỏ chữ 'rẻ tiền'; ảnh cảnh 5 thêm tay vịn)", scale=4)
+                r_fix = gr.Button("Yêu cầu sửa", variant="secondary", scale=1)
+            r_msg = gr.Markdown()
+            r_log = gr.Textbox(label="Tiến trình sửa", lines=8, max_lines=8, autoscroll=True)
+            r_outs = [r_video, r_thumb, r_title, r_desc, r_tags, r_check, r_slot, r_info]
+            r_refresh.click(inbox_update, cat_sel, [r_sel, r_count])
+            cat_sel.change(inbox_update, cat_sel, [r_sel, r_count])
+            r_open.click(review_open, [r_sel, cat_sel], r_outs)
+            r_sel.input(review_open, [r_sel, cat_sel], r_outs)
+            r_savet.click(review_save_text, [r_sel, r_title, r_desc, r_tags], r_msg)
+            r_ok.click(review_approve, [r_sel, cat_sel, r_check, r_slot, r_title, r_desc, r_tags], [r_msg, r_sel, r_count],
+                       concurrency_id="youtube")
+            r_fix.click(review_fix, [r_sel, r_note, cat_sel], [r_log, r_msg, r_sel, r_count], concurrency_id="pipeline")
 
         with gr.Tab("Thư viện"):
             with gr.Row():
@@ -606,10 +930,28 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 n_seeds = gr.Textbox(label="Tìm ngách tiềm năng: chủ đề hạt giống (cách nhau dấu phẩy; để trống = theo chủ đề chính)",
                                      scale=4)
                 n_go = gr.Button("Tìm ngách", variant="primary", scale=1)
+            with gr.Accordion("Hàng đợi qua đêm: sản xuất nhiều video từ báo cáo này", open=False):
+                gr.Markdown("Chọn các ý tưởng trong báo cáo đang mở, đặt giờ bắt đầu (để trống = chạy ngay). Mỗi video theo đúng "
+                            "định dạng/độ dài của ý tưởng; tùy chọn giọng, phụ đề lấy từ phần **Tùy chọn** ở trên. Sáng ra mở "
+                            "tab **Duyệt**.")
+                q_pick = gr.CheckboxGroup(choices=[], label="Ý tưởng đưa vào hàng đợi")
+                with gr.Row():
+                    q_at = gr.Textbox(label="Bắt đầu lúc (HH:MM)", value="23:00", scale=1)
+                    q_shorts = gr.Checkbox(value=True, label="Video dài: tự cắt thêm 3 Shorts dẫn về video gốc", scale=2)
+                    q_go = gr.Button("Đưa vào hàng đợi", variant="primary", scale=1)
+                    q_stop = gr.Button("Dừng hàng đợi", variant="stop", scale=1)
+                q_msg = gr.Markdown()
+                q_state = gr.Markdown()
+                q_ref = gr.Button("Xem trạng thái hàng đợi", size="sm")
             a_report = gr.Markdown()
             n_go.click(run_niche, [cat_sel, n_seeds, a_n, lang], [a_status, a_report, a_idea, a_old], concurrency_id="analyze")
             a_go.click(run_analysis, [cat_sel, a_url, a_n, lang], [a_status, a_report, a_idea, a_old], concurrency_id="analyze")
-            a_open.click(open_analysis, a_old, [a_status, a_report, a_idea])
+            a_open.click(open_analysis, a_old, [a_status, a_report, a_idea]).then(queue_ideas, a_old, q_pick)
+            a_old.change(queue_ideas, a_old, q_pick)
+            q_go.click(queue_start, [cat_sel, a_old, q_pick, q_at, q_shorts, lang, tts, vieneu_voice, style, transition, review_on],
+                       q_msg).then(queue_status, None, q_state)
+            q_stop.click(queue_stop, None, q_msg).then(queue_status, None, q_state)
+            q_ref.click(queue_status, None, q_state)
             a_use.click(use_idea, [a_idea, a_old], [topic, tabs, fmt, minutes])
 
         with gr.Tab("Chủ đề chính", id="topics"):
@@ -630,6 +972,38 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 t_sure = gr.Checkbox(value=False, label="Tôi chắc chắn muốn xóa")
                 t_del = gr.Button("Xóa chủ đề", variant="stop")
             t_msg = gr.Markdown()
+            with gr.Row():
+                s_days = gr.CheckboxGroup(DAY_CHOICES, value=T.DEFAULT_SCHEDULE["days"], label="Lịch đăng: ngày trong tuần", scale=3)
+                s_time = gr.Textbox(value=T.DEFAULT_SCHEDULE["time"], label="Giờ đăng (giờ VN)", scale=1)
+                s_save = gr.Button("Lưu lịch đăng", scale=1)
+            with gr.Accordion("Bản sắc kênh: dàn nhân vật cố định và giọng riêng", open=False):
+                gr.Markdown("**Nhân vật cố định:** mọi video của kênh dùng đúng phong cách hình và các nhân vật hư cấu này (tiếng "
+                            "Anh, gọi nhân vật bằng tên), người xem dễ nhận ra kênh. **Giọng riêng:** ghi âm 6-12 giây giọng của "
+                            "bạn đọc tự nhiên, VieNeu nhân bản để đọc video (chỉ dùng giọng của bạn hoặc người đã đồng ý).")
+                id_cast = gr.Textbox(label="Phong cách hình + dàn nhân vật (tiếng Anh)", lines=5,
+                                     placeholder="Warm watercolor storybook style... Recurring fictional characters: Grandma Lan "
+                                                 "(70, silver bun, brown cardigan), Grandpa Hung (72, glasses, grey vest)...")
+                id_latest = gr.Button("Lấy từ video gần nhất của chủ đề", size="sm")
+                with gr.Row():
+                    id_voice = gr.Audio(label="Giọng mẫu (ghi âm hoặc tải file)", type="filepath",
+                                        sources=["microphone", "upload"])
+                    id_consent = gr.Checkbox(label="Tôi xác nhận đây là giọng của tôi hoặc đã có sự đồng ý của chủ giọng")
+                id_save = gr.Button("Lưu bản sắc kênh", variant="primary")
+                id_msg = gr.Markdown()
+            with gr.Accordion("Kiếm tiền: link tiếp thị liên kết của kênh", open=False):
+                gr.Markdown("Dán link affiliate **của chính bạn** (Shopee Affiliate, YouTube Shopping...) và từ khóa. Video nào có "
+                            "lời đọc nhắc đến từ khóa thì mô tả tự có link + câu công khai. Tool không tự tìm hay bịa sản phẩm. "
+                            "Mỗi video còn có sẵn bình luận ghim, bài đăng cộng đồng và (video dài) PDF quà tặng.")
+                af_tab = gr.Dataframe(headers=["Tên sản phẩm", "Link affiliate", "Từ khóa (cách nhau dấu phẩy)"],
+                                      datatype=["str", "str", "str"], value=[["", "", ""]], interactive=True,
+                                      column_count=(3, "fixed"), row_count=(1, "dynamic"))
+                af_save = gr.Button("Lưu link")
+                af_msg = gr.Markdown()
+            with gr.Accordion("Bài học từ số liệu kênh (YouTube Analytics)", open=False):
+                gr.Markdown("Đọc số liệu các video đã đăng (lượt xem, % xem, CTR thumbnail, điểm người xem bỏ đi), Claude rút "
+                            "bài học; bước viết kịch bản và tìm ngách tự áp dụng. Hàng đợi qua đêm tự cập nhật mỗi tuần.")
+                i_go = gr.Button("Cập nhật bài học ngay")
+                i_md = gr.Markdown()
             gr.Markdown(YT_HELP)
             yt_secret = gr.File(label="client_secret.json (OAuth client loại Desktop app, dùng chung mọi kênh)",
                                 file_types=[".json"], type="filepath", height=90)
@@ -638,6 +1012,15 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 yt_chk = gr.Button("Kiểm tra kênh")
             yt_msg = gr.Markdown()
             t_sel.change(topic_form, t_sel, [t_name, t_desc, t_channel, t_logo, t_msg])
+            t_sel.change(schedule_view, t_sel, [s_days, s_time])
+            s_save.click(schedule_save, [t_sel, s_days, s_time], t_msg)
+            t_sel.change(insights_view, t_sel, i_md)
+            t_sel.change(identity_view, t_sel, [id_cast, id_voice, id_consent])
+            t_sel.change(affiliate_view, t_sel, af_tab)
+            af_save.click(affiliate_save, [t_sel, af_tab], af_msg)
+            id_latest.click(identity_from_latest, t_sel, id_cast)
+            id_save.click(identity_save, [t_sel, id_cast, id_voice, id_consent], id_msg)
+            i_go.click(insights_learn, t_sel, i_md, concurrency_id="youtube")
             t_save.click(topic_save, [t_sel, t_name, t_desc, t_channel, t_logo], [t_sel, cat_sel, t_msg])
             t_del.click(topic_delete, [t_sel, t_sure], [t_sel, cat_sel, t_msg])
             yt_secret.upload(yt_save_secret, yt_secret, yt_msg)
@@ -680,6 +1063,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
     demo.load(lambda: gr.update(choices=topic_choices()), None, cat_sel)
     demo.load(load_brand_ui, None, [channel, logo])
     demo.load(env_status, None, env_msg)
+    demo.load(inbox_update, cat_sel, [r_sel, r_count])
 
 
 if __name__ == "__main__":
