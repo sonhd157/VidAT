@@ -1395,6 +1395,90 @@ def money_update(cat):
     return growth.report_md(cat)
 
 
+def links_view(cat):
+    import links
+
+    return links.report_md(cat) if T.get(cat) else "Chọn chủ đề chính."
+
+
+def links_update(cat):
+    import links
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    try:
+        n = links.refresh(cat, log=lambda m: None)
+    except BaseException as e:  # noqa: BLE001
+        return f"⚠ Chưa lấy được lượt bấm: {e}\n\n" + links.report_md(cat)
+    return (f"✅ Đã cập nhật {n} link.\n\n" if n else "") + links.report_md(cat)
+
+
+# ---------------------------------------------------------------- cụm bài SEO cho website
+def site_list(cat, pick=None):
+    import seo_site
+
+    cs = seo_site.clusters(cat) if T.get(cat) else []
+    ch = [(f"{c['name']} ({1 + len(c['articles'])} bài)", c["id"]) for c in cs]
+    val = pick if pick in {c[1] for c in ch} else (ch[0][1] if ch else None)
+    return gr.update(choices=ch, value=val)
+
+
+def site_view(cat, cid):
+    import seo_site
+
+    if not T.get(cat):
+        return "Chọn chủ đề chính."
+    if not cid:
+        return "Chưa có cụm bài. Nhập chủ đề rồi bấm **Lập cụm bài**."
+    try:
+        return seo_site.to_md(seo_site.load(cat, cid))
+    except SystemExit as e:
+        return str(e)
+
+
+def _site_run(args: list[str]):
+    out = []
+    for line in stream([str(PY), "-u", "seo_site.py", *args]):
+        if line.startswith("__EXIT__"):
+            if line != "__EXIT__0":
+                out.append("⛔ Lỗi, xem dòng cuối ở trên.")
+            break
+        if not line.startswith(("|", "###", "Chủ đề:", ">")):  # bảng cuối: hiện ở khung riêng
+            out.append(line)
+        yield "\n".join(out[-12:])
+
+
+def site_plan(cat, topic, n):
+    if not T.get(cat) or not (topic or "").strip():
+        yield "⛔ Chọn chủ đề chính và nhập chủ đề cụm bài.", gr.update(), gr.update()
+        return
+    for msg in _site_run(["plan", cat, topic.strip(), "--n", str(int(n))]):
+        yield msg, gr.update(), gr.update()
+    import seo_site
+
+    cs = seo_site.clusters(cat)
+    cid = cs[0]["id"] if cs else None
+    yield msg, site_list(cat, cid), site_view(cat, cid)
+
+
+def site_write(cat, cid):
+    if not cid:
+        yield "⛔ Chọn cụm bài.", gr.update()
+        return
+    for msg in _site_run(["write", cat, cid]):
+        yield msg, gr.update()
+    yield msg, site_view(cat, cid)
+
+
+def site_send(cat, cid, dry):
+    if not cid:
+        yield "⛔ Chọn cụm bài.", gr.update()
+        return
+    for msg in _site_run(["publish", cat, cid] + (["--dry-run"] if dry else [])):
+        yield msg, gr.update()
+    yield msg, site_view(cat, cid)
+
+
 def fb_state(tid):
     import facebook_upload as FB
 
@@ -1859,6 +1943,37 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             m_md = gr.Markdown()
             m_up.click(money_update, cat_sel, m_md, concurrency_id="youtube")
             cat_sel.change(money_view, cat_sel, m_md)
+            with gr.Accordion("Link tiếp thị liên kết: lượt bấm theo video, sản phẩm, vị trí", open=False):
+                gr.Markdown("Khi website của kênh có công cụ link rút gọn (docs/website-mcp.md), mỗi video tự có link riêng cho "
+                            "mô tả, bình luận ghim và bài viết, nên biết vị trí và sản phẩm nào được bấm. Chỉ dùng link của bạn, "
+                            "luôn kèm câu công khai.")
+                l_up = gr.Button("Cập nhật lượt bấm")
+                l_md = gr.Markdown()
+                l_up.click(links_update, cat_sel, l_md)
+                cat_sel.change(links_view, cat_sel, l_md)
+
+        with gr.Tab("Website", id="site"):
+            gr.Markdown("**Cụm bài SEO** kéo người đọc từ Google về website và video của kênh: 1 bài trụ cột + vài bài vệ tinh, "
+                        "mỗi bài một từ khóa người ta đang tìm (gợi ý tìm kiếm Google + YouTube), liên kết nội bộ qua lại, nhúng "
+                        "video đã đăng, dữ liệu có cấu trúc (Article, VideoObject, FAQ). Nhóm nội dung cần kiểm chứng chặt: "
+                        "Claude mở trang chính thức, tool kiểm lại từng link. Bài gửi lên website dạng **nháp**; bạn duyệt và "
+                        "xuất bản trên website. Khai báo website ở tab Chủ đề chính.")
+            with gr.Row():
+                s_topic = gr.Textbox(label="Chủ đề cụm bài", placeholder="vd: dinh dưỡng cho người cao tuổi", scale=3)
+                s_n = gr.Slider(4, 10, value=6, step=1, label="Số bài vệ tinh", scale=2)
+                s_plan = gr.Button("Lập cụm bài", variant="primary", scale=1)
+            with gr.Row():
+                s_pick = gr.Dropdown(choices=[], label="Cụm bài", scale=3)
+                s_write = gr.Button("Viết các bài chưa viết", scale=1)
+                s_dry = gr.Checkbox(label="Thử khô (không gửi)", value=False, scale=1)
+                s_send = gr.Button("Gửi nháp lên website", scale=1)
+            s_log = gr.Markdown()
+            s_md = gr.Markdown()
+            s_plan.click(site_plan, [cat_sel, s_topic, s_n], [s_log, s_pick, s_md], concurrency_id="analyze")
+            s_pick.change(site_view, [cat_sel, s_pick], s_md)
+            s_write.click(site_write, [cat_sel, s_pick], [s_log, s_md], concurrency_id="analyze")
+            s_send.click(site_send, [cat_sel, s_pick, s_dry], [s_log, s_md])
+            cat_sel.change(site_list, cat_sel, s_pick)
 
         with gr.Tab("Tối ưu", id="optimize"):
             gr.Markdown("Video đã đăng được kiểm tra ở **mốc 48 giờ** (video dài: CTR thumbnail thấp hơn mức thường của kênh "

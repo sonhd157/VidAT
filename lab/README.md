@@ -134,6 +134,11 @@ Tab Chủ đề chính → **Bản sắc kênh**:
 
 - **Link affiliate của bạn**: tab Chủ đề chính → Kiếm tiền, nhập tên sản phẩm, link (Shopee Affiliate...) và từ khóa.
   Video có lời đọc nhắc từ khóa thì mô tả tự có link + câu công khai "link tiếp thị liên kết". Tool không tự tìm/bịa link.
+- **Link đo được lượt bấm**: website của kênh có công cụ `create_shortlink` thì mỗi video, mỗi sản phẩm có 3 link rút
+  gọn riêng: mô tả, bình luận ghim (tự thêm dòng 🛒 + câu công khai), bài viết website. Xem lượt bấm ở tab **Kiếm tiền
+  → Link tiếp thị liên kết** (theo vị trí, sản phẩm, video, bấm/1.000 lượt xem) kèm gợi ý: vị trí hiệu quả, link 14 ngày
+  không ai bấm, loại sản phẩm video hay nhắc mà bạn chưa có link. Sổ link `topics/<id>/links.json`; hàng đợi cập nhật
+  lượt bấm mỗi tuần. Website chưa có công cụ này: dùng link gốc như cũ.
 - **Bình luận ghim** và **bài đăng cộng đồng** (có bình chọn) soạn sẵn, hiện trong tab Duyệt để dán sau khi đăng.
 - **Video dài: PDF quà tặng** `checklist.pdf` (chữ to, có logo, ô tích) để tải lên Drive/bài cộng đồng.
 - **Shorts dẫn về video gốc**: bật "tự cắt thêm 3 Shorts" ở hàng đợi (hoặc `--shorts-after`). Short có dòng "Xem video
@@ -460,6 +465,29 @@ Website riêng (MCP)**: địa chỉ `https://.../mcp`, token, chuyên mục, á
 - Website chưa sẵn sàng: bài vẫn xuất ra `jobs/<video>/site/` (`article.html`, `article.md`, `post.json`) để đăng tay.
 - Thử không cần website: `venv\Scripts\python.exe tools\mock_site_mcp.py --port 8765 --token thu-nghiem`, khai báo
   URL `http://127.0.0.1:8765/mcp`. Lệnh: `website.py check <id chủ đề>`, `website.py publish <video> [--dry-run]`.
+
+- Bài có dữ liệu có cấu trúc JSON-LD (`jsonld`: Article, thêm VideoObject khi video đã lên YouTube) và mục sản phẩm
+  (link của bạn, `rel="sponsored"`, câu công khai) nếu video có link affiliate.
+
+## Cụm bài SEO cho website (`seo_site.py`, tab Website)
+Kéo người đọc từ Google về website và video của kênh.
+1. Nhập **chủ đề cụm bài**, bấm **Lập cụm bài**: tool lấy gợi ý tìm kiếm Google + YouTube thật, Claude chia thành 1 bài
+   **trụ cột** (tổng quan) + 4-10 bài **vệ tinh** (mỗi bài một câu hỏi, một từ khóa chính khác nhau), gắn video đã đăng
+   phù hợp, tránh trùng các cụm cũ.
+2. **Viết các bài chưa viết**: mỗi bài một lần gọi Claude, theo quy tắc nhóm nội dung và hồ sơ kênh. Nhóm kiểm chứng chặt
+   (sức khỏe, tài chính, pháp luật...): Claude mở trang chính thức, tool mở lại từng link, link chết bị loại.
+   Bài có liên kết nội bộ, video nhúng (`youtube-nocookie.com`), mục câu hỏi thường gặp, nguồn, câu nhắc bắt buộc, nhãn
+   AI; JSON-LD Article + VideoObject + FAQPage. Lưu ở `topics/<id>/seo-site/<cụm>/` (có file `.html` để xem/đăng tay).
+3. **Gửi nháp lên website**: tạo nháp từng bài, rồi gửi lại các bài có liên kết tới bài gửi sau (khi đã biết URL thật).
+   Bạn duyệt và xuất bản trên website, sau đó kiểm tra bằng Rich Results Test của Google. Lưu ý: từ 8/2023 Google đã
+   thu hẹp kết quả FAQ (chủ yếu cho trang chính phủ/y tế uy tín, chưa kiểm tra lại chính sách hiện tại); dữ liệu FAQ vẫn
+   hợp lệ nhưng đừng trông vào nó để tăng lượt bấm. Phần mang lại lượt xem là nội dung trả lời đúng câu hỏi người tìm.
+
+```powershell
+.\venv\Scripts\python.exe seo_site.py plan <id> "chủ đề" --n 6
+.\venv\Scripts\python.exe seo_site.py write <id> <cụm> [--only <bài>]
+.\venv\Scripts\python.exe seo_site.py publish <id> <cụm> [--dry-run]
+```
 
 ## Sản phẩm phụ (`byproducts.py`)
 Từ video **đã duyệt**, không tốn credit Flow, thêm 1 lần gọi Claude, theo hồ sơ kênh. Tab **Thư viện → Sản phẩm phụ**

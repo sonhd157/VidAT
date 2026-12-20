@@ -231,7 +231,7 @@ def health_md(items: list[dict]) -> str:
 
 
 # ---------------------------------------------------------------- sao lưu
-SKIP_NAMES = {"facebook.json"}  # token Page: không sao lưu
+SKIP_NAMES = {"facebook.json", "website.json"}  # token Page Facebook, token website: không sao lưu
 
 
 def backup(keep: int = 10) -> Path:

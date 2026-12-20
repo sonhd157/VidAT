@@ -255,6 +255,14 @@ def _main() -> None:
                 growth.fetch(a.category, log=lambda m: log("  " + m.strip()))
             except BaseException as e:  # noqa: BLE001
                 log(f"  bỏ qua cập nhật tiến độ: {e}")
+    import links
+
+    if links.stale(a.category):
+        log("Cập nhật lượt bấm link tiếp thị (mỗi tuần)...")
+        try:
+            links.refresh(a.category, log=lambda m: log("  " + m.strip()))
+        except BaseException as e:  # noqa: BLE001
+            log(f"  bỏ qua lượt bấm link: {e}")
     results = []
     log(f"Hàng đợi {len(topics)} video, kênh '{a.category}', tham số thêm: {' '.join(extra) or '(mặc định)'}")
     import dedupe

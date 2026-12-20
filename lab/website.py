@@ -27,7 +27,7 @@ import topics as T
 from storage import JOBS
 
 ROOT = Path(__file__).resolve().parent
-TOOLS = ("list_categories", "upload_media", "create_post", "update_post", "get_post")
+TOOLS = ("list_categories", "upload_media", "create_post", "update_post", "get_post", "create_shortlink", "get_link_stats")
 
 
 class NeedSetup(Exception):
@@ -111,7 +111,9 @@ class MCP:
         return info
 
     def tools(self) -> list[str]:
-        return [t["name"] for t in self.rpc("tools/list").get("tools", [])]
+        if not hasattr(self, "_tools"):
+            self._tools = [t["name"] for t in self.rpc("tools/list").get("tools", [])]
+        return self._tools
 
     def call(self, tool: str, args: dict) -> dict:
         res = self.rpc("tools/call", {"name": self.names.get(tool, tool), "arguments": args})
@@ -147,7 +149,9 @@ def check(tid: str) -> str:
     if cfg.get("category") and cfg["category"] not in ids:
         raise RuntimeError(f"Không thấy chuyên mục '{cfg['category']}' trên website (có: "
                            + ", ".join(str(x.get("id")) for x in cats[:15]) + ")")
-    return f"{len(have)} công cụ, {len(cats)} chuyên mục; đăng vào chuyên mục '{cfg.get('category') or '(mặc định)'}'"
+    short = all(cfg.get("tools", {}).get(t, t) in have for t in ("create_shortlink", "get_link_stats"))
+    return (f"{len(have)} công cụ, {len(cats)} chuyên mục; đăng vào chuyên mục '{cfg.get('category') or '(mặc định)'}'; "
+            + ("có link rút gọn đếm lượt bấm" if short else "chưa có công cụ link rút gọn (tùy chọn)"))
 
 
 # ---------------------------------------------------------------- bài viết
@@ -190,12 +194,30 @@ def build_article(job: Path) -> dict:
     if srcs:
         body += f"\n<h2>{e(tr(lg, 'sources').rstrip(':'))}</h2>\n<ul>" + "".join(
             f'<li><a href="{e(x["url"])}" rel="nofollow noopener">{e(x.get("name") or x["url"])}</a></li>' for x in srcs) + "</ul>"
+    aff = _j(job / "kit.json").get("affiliate") or []
+    if aff and G.affiliate(cat)[0]:  # link affiliate của bạn (link riêng cho vị trí "bài viết" nếu có) + câu công khai
+        from links import url_for
+
+        body += (f"\n<h2>{e(tr(lg, 'products').lstrip('🛒 ').rstrip(':'))}</h2>\n<ul>"
+                 + "".join(f'<li><a href="{e(url_for(a, "article"))}" rel="sponsored nofollow noopener">{e(a["name"])}</a></li>'
+                           for a in aff) + f"</ul>\n<p><small>{e(tr(lg, 'disclosure'))}</small></p>")
     must = G.disclaimer(cat, lg)
     if must:
         body += f"\n<p><em>{e(must)}</em></p>"
     flow = any((job / d).exists() and any((job / d).iterdir()) for d in ("img", "flow"))
     body += f"\n<p><small>{e(tr(lg, 'ai_note', parts=tr(lg, 'parts') + (tr(lg, 'parts_flow') if flow else '')))}</small></p>"
     title = art.get("title") or m.get("title") or s.get("title", "")
+    yt = m.get("youtube") or {}
+    channel = (cat or {}).get("channel") or (cat or {}).get("name", "")
+    ld = [{"@context": "https://schema.org", "@type": "Article", "headline": title[:110], "inLanguage": lg,
+           "description": (art.get("seo_description") or seo.get("description_intro") or s.get("description", ""))[:160],
+           "author": {"@type": "Organization", "name": channel}}]
+    if yt.get("id"):
+        import seo_site
+
+        ld.append(seo_site.video_ld({"id": yt["id"], "url": yt.get("url") or f"https://youtu.be/{yt['id']}", "title": title,
+                                     "desc": m.get("description") or s.get("description", ""),
+                                     "date": yt.get("publish_at") or yt.get("uploaded") or ""}, channel))
     return {
         "title": title, "slug": art.get("slug") or _slug(title), "content": body, "content_format": "html",
         "excerpt": art.get("excerpt") or (seo.get("description_intro") or s.get("description", ""))[:300],
@@ -204,7 +226,7 @@ def build_article(job: Path) -> dict:
                 "description": art.get("seo_description") or (seo.get("description_intro") or s.get("description", ""))[:160],
                 "keywords": [k for k in [seo.get("primary_keyword"), *(seo.get("secondary_keywords") or [])] if k][:8]},
         "video": {"youtube_url": (m.get("youtube") or {}).get("url"), "facebook_url": (m.get("facebook") or {}).get("url")},
-        "status": "draft", "source": {"tool": "VidAT", "job": job.name, "ai_assisted": True},
+        "jsonld": ld, "status": "draft", "source": {"tool": "VidAT", "job": job.name, "ai_assisted": True},
         "_cover": str(job / m["thumbnail"]) if m.get("thumbnail") and (job / m["thumbnail"]).exists() else None,
         "_audio": str(job / "site" / "podcast.mp3") if (job / "site" / "podcast.mp3").exists() else None,
     }
@@ -216,7 +238,9 @@ def export(slug: str, log=print) -> Path:
     d = job / "site"
     d.mkdir(exist_ok=True)
     page = (f"<!doctype html><html lang=\"vi\"><meta charset=\"utf-8\"><title>{html.escape(a['title'])}</title>"
-            f"<meta name=\"description\" content=\"{html.escape(a['seo']['description'])}\"><body>"
+            f"<meta name=\"description\" content=\"{html.escape(a['seo']['description'])}\">"
+            + "".join(f'<script type="application/ld+json">{json.dumps(x, ensure_ascii=False)}</script>' for x in a["jsonld"])
+            + "<body>"
             f"<h1>{html.escape(a['title'])}</h1>\n{a['content']}</body></html>")
     (d / "article.html").write_text(page, encoding="utf-8")
     md = re.sub(r"<h2>(.*?)</h2>", r"\n## \1\n", a["content"])
@@ -228,6 +252,19 @@ def export(slug: str, log=print) -> Path:
                                             indent=2), encoding="utf-8")
     log(f"  bài viết -> {d}")
     return d
+
+
+def live_status(c: MCP, post_id: str) -> str | None:
+    """Trạng thái bài trên website: "draft", "published"...; None = website báo không có bài (đã xóa);
+    "unknown" = website không có get_post. Lỗi mạng thì báo lỗi (không đoán, tránh tạo bài trùng)."""
+    if c.names.get("get_post", "get_post") not in c.tools():
+        return "unknown"
+    try:
+        return str(c.call("get_post", {"id": post_id}).get("status") or "unknown")
+    except RuntimeError as e:
+        if "báo lỗi ở get_post" in str(e):
+            return None
+        raise
 
 
 def _upload(c: MCP, path: str, alt: str) -> str | None:
@@ -260,6 +297,13 @@ def publish(slug: str, dry_run: bool = False, log=print) -> dict:
         return {}
     c, cfg = client(tid)
     log(f"Kênh '{cat['name']}' -> {cfg['url']} (chuyên mục {cfg.get('category') or 'mặc định'})")
+    if old.get("id"):
+        st = live_status(c, old["id"])
+        if st not in (None, "draft", "unknown"):
+            log(f"⚠ Bài trên website đang ở trạng thái '{st}' (bạn đã xuất bản): không tự sửa. Bản mới ở {job / 'site'}.")
+            return old
+        if st is None:
+            old = {}  # bài nháp cũ đã bị xóa trên website: tạo lại
     if a["_cover"]:
         post["cover_media_id"] = _upload(c, a["_cover"], a["title"])
     if a["_audio"]:
@@ -268,7 +312,7 @@ def publish(slug: str, dry_run: bool = False, log=print) -> dict:
         except Exception as e:  # noqa: BLE001
             log(f"  không tải được podcast lên website ({str(e)[:120]}); bài vẫn đăng")
     if old.get("id"):
-        r = c.call("update_post", {"id": old["id"], **post})
+        r = c.call("update_post", {"id": old["id"], **{k: v for k, v in post.items() if k != "status"}})
         log("  đã cập nhật bài nháp cũ (không tạo bài trùng)")
     else:
         r = c.call("create_post", post)

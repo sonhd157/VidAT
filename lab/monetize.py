@@ -103,6 +103,9 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
         log("  nhóm nội dung của kênh không gắn bán hàng: bỏ qua link affiliate")
     if kit["affiliate"]:
         log(f"  affiliate: {len(kit['affiliate'])} link của bạn khớp nội dung")
+        import links
+
+        kit["affiliate"] = links.shorten(cat.get("id"), job.name, kit["affiliate"], script.get("title", ""), log=log)
     elif script.get("products"):
         log("  chưa có link affiliate nào khớp (khai báo link ở tab Chủ đề chính > Kiếm tiền)")
     long = script.get("format") == "long"
@@ -139,6 +142,8 @@ def description_extras(job: Path, kit: dict, parent_url: str | None, parent_titl
     if parent_url:
         parts.append(tr(lg, "full_video", title=parent_title or "", url=parent_url).replace("  ", " "))
     if kit.get("affiliate"):
-        parts.append(tr(lg, "products") + "\n" + "\n".join(f"- {a['name']}: {a['url']}" for a in kit["affiliate"])
+        from links import url_for
+
+        parts.append(tr(lg, "products") + "\n" + "\n".join(f"- {a['name']}: {url_for(a, 'description')}" for a in kit["affiliate"])
                      + "\n" + tr(lg, "disclosure"))
     return "\n\n".join(parts)

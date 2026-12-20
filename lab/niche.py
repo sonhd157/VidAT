@@ -42,10 +42,10 @@ def log(msg: str) -> None:
 
 
 # ---------------------------------------------------------------- thu thập
-def suggest(q: str, hl: str = "vi") -> list[str]:
-    """Gợi ý tìm kiếm YouTube (công khai) cho một cụm từ."""
+def suggest(q: str, hl: str = "vi", ds: str = "yt") -> list[str]:
+    """Gợi ý tìm kiếm công khai cho một cụm từ: ds="yt" là YouTube, ds="" là Google tìm kiếm web."""
     url = ("https://suggestqueries.google.com/complete/search?"
-           + urllib.parse.urlencode({"client": "firefox", "ds": "yt", "hl": hl, "q": q}))
+           + urllib.parse.urlencode({"client": "firefox", **({"ds": ds} if ds else {}), "hl": hl, "q": q}))
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=15) as r:

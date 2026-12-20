@@ -1378,6 +1378,10 @@ def stage_meta(job: Path, args) -> None:
         meta["handout_pdf"] = kit["pdf"]
     if kit.get("affiliate"):
         meta["affiliate_links"] = kit["affiliate"]
+        pin = [a for a in kit["affiliate"] if (a.get("short") or {}).get("pinned_comment")][:2]
+        if pin and meta.get("pinned_comment"):  # link riêng cho bình luận ghim: đo được vị trí nào hiệu quả
+            meta["pinned_comment"] += ("\n\n" + "\n".join(f"🛒 {a['name']}: {a['short']['pinned_comment']}" for a in pin)
+                                       + "\n" + tr(lg, "disclosure"))
     if (job / "subtitles.srt").exists():
         meta["subtitles"] = "subtitles.srt"
     if s.get("products"):

@@ -37,21 +37,30 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Commit xong không tự push nếu người dùng không yêu cầu.
 
 ## Trạng thái hiện tại (20/12/2026)
-Đã đẩy GitHub: `48ee507`. Commit trên máy chưa push: từ `ef0d8d0` đến commit mới nhất (xem `git log origin/main..`).
+Đã đẩy GitHub: `fb3efe5`. Commit trên máy chưa push: xem `git log origin/main..`.
 
 ### Kế hoạch A → B → C (người dùng duyệt 20/12/2026): ĐÃ XONG
 - A. Nhóm nội dung (`content_groups.json`, `groups.py`) + hồ sơ kênh; bỏ mặc định sức khỏe ở mọi bước.
-  Đã thử: kênh sức khỏe cho kết quả biên tập/quảng cáo tương đương bản cũ; kênh Game thử tự đổi danh mục YouTube 20,
-  không câu nhắc bác sĩ, giọng khác.
 - B. `website.py` (MCP client Streamable HTTP, JSON và SSE), đặc tả `docs/website-mcp.md`, máy giả lập
-  `lab/tools/mock_site_mcp.py`. Đã thử với máy giả lập: kiểm tra, tạo nháp, cập nhật không trùng, sai token, chặn http.
+  `lab/tools/mock_site_mcp.py`.
 - C. `byproducts.py`: bài viết, carousel, podcast, gói đăng tay; tự chạy sau duyệt (`review_desk.after_approve`).
-  Đăng carousel Facebook mới thử khô (chưa có Page token thật).
-- Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang (hiện chia đều theo thứ tự cảnh); thử với website MCP thật.
+
+### Đợt 1-2-3 (người dùng duyệt 20/12/2026): ĐÃ XONG
+1. Tiến độ bật kiếm tiền: `growth.py` + `ypp_rules.json` (ngưỡng YPP có ngày hiệu lực + link nguồn; sửa file khi
+   YouTube đổi), tab Kiếm tiền; `planner.make(..., launch=True, prefer=...)` chế độ ra mắt kênh (gợi ý tìm kiếm YouTube
+   thật, mỗi video dài `--shorts-after`); lịch Shorts riêng `schedule.shorts` (`review_desk.free_slots(kind=...)`).
+2. Cụm bài SEO: `seo_site.py` (plan/write/publish), tab Website; JSON-LD Article/VideoObject/FAQPage (trường `jsonld`
+   trong `create_post`), bài theo video cũng có JSON-LD.
+3. Link affiliate đo được: `links.py` (sổ `topics/<id>/links.json`), công cụ MCP tùy chọn `create_shortlink`,
+   `get_link_stats`; bước kit tạo link theo vị trí (mô tả, bình luận ghim, bài viết), lỗi thì dùng link gốc.
+- Đã thử: mục 1 với số liệu giả (chưa có kênh thật); mục 2, 3 với máy giả lập và Claude thật.
+- Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang; thử với website MCP thật và kênh YouTube thật.
 
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
-Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo. Không làm "thu chi" và "theo dõi tin".
+Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video (xem STRATEGY.md).
+Không làm "thu chi", "theo dõi tin", bộ hồ sơ tài trợ/ebook.
 
 ### Chưa kiểm chứng được
-Ổ cứng ngoài thật; đăng YouTube/đọc số liệu thật (chưa kết nối kênh); tạo ảnh nhân vật và ảnh tham chiếu trên Flow
-(Flow hết lượt hôm 20/12).
+Ổ cứng ngoài thật; đăng YouTube/đọc số liệu thật (chưa kết nối kênh, nên `growth.fetch` chưa chạy với YouTube
+Analytics thật: chiều `creatorContentType` có lối dự phòng về tổng kênh); website MCP thật; đăng Facebook thật; tạo ảnh
+nhân vật và ảnh tham chiếu trên Flow (Flow hết lượt hôm 20/12).
