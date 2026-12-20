@@ -270,7 +270,7 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
     sch = T.schedule(cat)
     per_week = max(1, len(sch["days"]))
     old = load(tid)
-    keep = [i for i in old.get("items", []) if i.get("status") in ("queued", "made")]  # đã sản xuất: giữ nguyên
+    keep = [i for i in old.get("items", []) if i.get("status") in ("queued", "made", "waiting")]  # đã sản xuất: giữ nguyên
     taken = {i["publish"][:16] for i in keep}
     slots = [s for s in R.free_slots(tid, per_week * weeks + len(keep)) if s[:16] not in taken][:per_week * weeks]
     if not slots:
@@ -378,7 +378,7 @@ def link_series(items: list[dict]) -> None:
 def to_md(plan: dict) -> str:
     import review_desk as R
 
-    st = {"planned": "chờ làm", "queued": "đang làm", "made": "đã làm", "failed": "lỗi", "skipped": "bỏ"}
+    st = {"planned": "chờ làm", "queued": "đang làm", "made": "đã làm", "waiting": "chờ hình", "failed": "lỗi", "skipped": "bỏ"}
     lines = [f"# Kế hoạch nội dung ({len(plan.get('items', []))} video)", "",
              f"Lập lúc {plan.get('created', '')[:16].replace('T', ' ')}. "
              + (f"**Đã duyệt** {plan['approved'][:10]}." if plan.get("approved") else "**Chưa duyệt.**"), ""]

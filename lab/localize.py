@@ -192,7 +192,7 @@ def localize(slug: str, category: str, force: bool = False, final: bool = False,
     for k, flag in (("style", "--style"), ("transition", "--transition")):
         if src_opts.get(k):
             cmd += [flag, str(src_opts[k])]
-    cmd.append("--no-flow")  # hình đã có từ bản gốc; cảnh thiếu dùng hình vẽ, không gọi Flow
+    cmd.append("--no-flow")  # hình đã có từ bản gốc; cảnh thiếu dùng đồ họa, không gọi Flow
     log("Dựng bản tiếng Anh: biên tập lại (tiếng Anh) -> giọng Anh -> dựng -> SEO tiếng Anh -> nguồn...")
     env = {**__import__("os").environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     r = subprocess.run(cmd, cwd=ROOT, env=env)

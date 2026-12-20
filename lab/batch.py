@@ -16,7 +16,9 @@ Không đăng gì trừ khi bạn tự thêm --upload youtube (mặc định ri�
 
 Vận hành tin cậy (ops.py):
   - trước khi chạy: kiểm tra Docker (tự mở Docker Desktop), Claude, ổ trống, đăng nhập Flow; sao lưu cấu hình
-  - Flow cần đăng nhập/hết lượt: các video sau dùng hình vẽ, nhắc trong tab Duyệt (không hỏng cả lô)
+  - Flow cần đăng nhập/hết lượt: video làm trước phần chỉ cần Claude rồi CHỜ HÌNH; lần chạy sau (Flow ổn) làm tiếp
+    từ bước Ảnh/clip Flow, video có khung đăng sớm nhất trước. Sát giờ đăng (< 48 giờ) hoặc chờ quá 3 ngày: dựng
+    bằng đồ họa chuyển động (motion.py). Thêm -- --flow-limit motion để không bao giờ chờ.
   - video lỗi: chạy lại một lần từ đúng bước hỏng; báo về điện thoại khi xong/lỗi (nếu đã cấu hình ops.json)
 """
 from __future__ import annotations
@@ -114,6 +116,32 @@ def housekeeping(category: str | None) -> None:
         log(f"Kiểm tra tối ưu sau đăng lỗi (bỏ qua): {e}")
 
 
+def _drop_opts(args: list[str], names: tuple[str, ...]) -> list[str]:
+    """Bỏ các tham số có giá trị (vd --format long): video làm tiếp giữ định dạng của chính nó."""
+    out, skip = [], False
+    for x in args:
+        if skip:
+            skip = False
+        elif x in names:
+            skip = True
+        else:
+            out.append(x)
+    return out
+
+
+def waiting_jobs(category: str) -> list[str]:
+    """Video đang chờ hình của kênh, khung đăng đã định sớm nhất trước (chưa có khung thì theo ngày bắt đầu chờ)."""
+    import topics as T
+
+    rows = []
+    for d in JOBS.iterdir() if JOBS.exists() else []:
+        st = job_state(d.name) if d.is_dir() else {}
+        w = st.get("waiting_media")
+        if w and T.job_category(d) == category:
+            rows.append(((st.get("plan") or {}).get("slot") or "9999", w.get("since", ""), d.name))
+    return [r[2] for r in sorted(rows)]
+
+
 def run_one(t: str, slug: str, category: str, args: list[str]) -> bool:
     r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), t, "--slug", slug, "--category", category, *args], cwd=ROOT,
                        **OUT)
@@ -198,7 +226,8 @@ def _main() -> None:
         items = planner.due(a.category, a.ahead)[:a.max]
         if not items:
             log("Lịch nội dung: không có video nào đến hạn (hoặc kế hoạch chưa duyệt).")
-            return
+            if not waiting_jobs(a.category):
+                return
         topics = [(i["topic"], planner.item_args(i)) for i in items]
         plan_ids = {i["topic"]: i["id"] for i in items}
     elif a.topics_json:
@@ -210,7 +239,7 @@ def _main() -> None:
                   if l.strip() and not l.strip().startswith("#")]
     else:
         ap.error("cần file chủ đề, --from-report hoặc --topics-json")
-    if not topics:
+    if not topics and not waiting_jobs(a.category):
         sys.exit("Không có chủ đề nào để chạy.")
 
     if a.start_at:
@@ -228,10 +257,11 @@ def _main() -> None:
     if bad:
         ops.notify("Hàng đợi KHÔNG chạy", "; ".join(f"{c['name']}: {c['msg']}" for c in bad), "error")
         sys.exit("Môi trường chưa sẵn sàng: " + "; ".join(c["name"] for c in bad))
+    flow_off = "--no-flow" in extra or "--flow-limit" in extra and extra[extra.index("--flow-limit") + 1:][:1] == ["motion"]
     if "--no-flow" not in extra and not ops.flow_ok(checks):
-        extra.append("--no-flow")
-        ops.notify("Flow cần đăng nhập lại", "Hàng đợi vẫn chạy, video dùng hình vẽ. Đăng nhập Flow ở tab Cài đặt "
-                   "rồi chạy lại từ bước Ảnh/clip Flow.", "warn")
+        extra.append("--defer-media")
+        ops.notify("Flow cần đăng nhập lại", "Hàng đợi vẫn chạy: video mới làm trước phần kịch bản/giọng rồi CHỜ HÌNH "
+                   "(sát giờ đăng thì dựng bằng đồ họa). Đăng nhập Flow ở tab Cài đặt, lần chạy sau sẽ làm tiếp.", "warn")
     try:
         log(f"Đã sao lưu cấu hình: {ops.backup().name}")
     except Exception as e:  # noqa: BLE001
@@ -264,6 +294,40 @@ def _main() -> None:
         except BaseException as e:  # noqa: BLE001
             log(f"  bỏ qua lượt bấm link: {e}")
     results = []
+    # video đang chờ hình: làm tiếp trước (tính vào --max khi chạy theo lịch)
+    from pipeline import media_urgent
+
+    resumed = 0
+    for slug in waiting_jobs(a.category):
+        if a.from_plan and resumed >= a.max:
+            break
+        why = media_urgent(JOBS / slug)
+        if "--defer-media" in extra and not why:
+            log(f"Chờ hình tiếp: {slug} (Flow chưa dùng được)")
+            continue
+        log(f"=== Làm tiếp video chờ hình: {slug}" + (f" ({why}, dựng bằng đồ họa)" if why and "--defer-media" in extra else ""))
+        t0 = time.time()
+        _set_current(slug)
+        ok = run_one("", slug, a.category, ["--from-stage", "media", *_drop_opts(extra, ("--format", "--minutes"))])
+        _set_current(None)
+        st = job_state(slug)
+        item = (st.get("plan") or {}).get("item")
+        waiting = bool(st.get("waiting_media"))
+        if item:
+            import planner
+
+            planner.mark(a.category, item, "waiting" if waiting else "made" if ok else "failed", slug)
+        results.append({"topic": slug, "slug": slug, "ok": ok, "waiting": waiting, "resumed": True,
+                        "minutes": round((time.time() - t0) / 60, 1)})
+        log(("CHỜ HÌNH" if waiting else "XONG" if ok else "LỖI") + f" sau {results[-1]['minutes']} phút")
+        resumed += 1
+        fi = (st.get("flow_issue") or {}).get("kind")
+        if fi in ("needs_user", "quota") and "--defer-media" not in extra and not flow_off:
+            extra.append("--defer-media")
+    if a.from_plan and resumed:
+        topics = topics[:max(0, a.max - resumed)]
+        if not topics:
+            log("Đã dùng hết lượt --max cho video chờ hình; video mới để lần sau.")
     log(f"Hàng đợi {len(topics)} video, kênh '{a.category}', tham số thêm: {' '.join(extra) or '(mặc định)'}")
     import dedupe
 
@@ -295,28 +359,32 @@ def _main() -> None:
         _set_current(slug)
         ok = run_one(t, slug, a.category, [*own, *extra])
         _set_current(None)
-        if t in plan_ids:
-            planner.mark(a.category, plan_ids[t], "made" if ok else "failed", slug)
         st = job_state(slug)
-        results.append({"topic": t, "slug": slug, "ok": ok, "minutes": round((time.time() - t0) / 60, 1),
+        waiting = ok and bool(st.get("waiting_media"))
+        if t in plan_ids:
+            planner.mark(a.category, plan_ids[t], "waiting" if waiting else "made" if ok else "failed", slug)
+        results.append({"topic": t, "slug": slug, "ok": ok, "waiting": waiting, "minutes": round((time.time() - t0) / 60, 1),
                         "error": (st.get("last_error") or {}).get("msg") if not ok else None})
-        log(("XONG" if ok else "LỖI") + f" sau {results[-1]['minutes']} phút")
+        log(("CHỜ HÌNH" if waiting else "XONG" if ok else "LỖI") + f" sau {results[-1]['minutes']} phút")
         if not ok:
             ops.notify(f"Video lỗi: {t[:60]}", f"Bước {(st.get('last_error') or {}).get('stage', '?')}: "
                        f"{(results[-1]['error'] or '')[:160]}", "error")
         fi = (st.get("flow_issue") or {}).get("kind")
-        if fi in ("needs_user", "quota") and "--no-flow" not in extra:
-            extra.append("--no-flow")
+        if fi in ("needs_user", "quota") and "--defer-media" not in extra and not flow_off:
+            extra.append("--defer-media")
             ops.notify("Flow " + ("cần đăng nhập/CAPTCHA" if fi == "needs_user" else "hết lượt hôm nay"),
-                       "Các video còn lại dùng hình vẽ; chạy lại từ bước Ảnh/clip Flow sau.", "warn")
+                       "Các video còn lại làm trước phần kịch bản/giọng rồi chờ hình; lần chạy sau làm tiếp "
+                       "(sát giờ đăng thì dựng bằng đồ họa).", "warn")
         if i < len(topics):
             time.sleep(a.pause)
     out = JOBS / f"batch-{datetime.now():%Y%m%d-%H%M}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    n_ok = sum(r["ok"] for r in results)
-    log(f"Hết hàng đợi: {n_ok}/{len(results)} thành công -> {out.name}")
-    ops.notify("Hàng đợi xong", f"{n_ok}/{len(results)} video thành công. Mở tab Duyệt để xem.",
+    n_ok = sum(r["ok"] and not r.get("waiting") for r in results)
+    n_wait = sum(bool(r.get("waiting")) for r in results)
+    log(f"Hết hàng đợi: {n_ok}/{len(results)} thành công" + (f", {n_wait} chờ hình" if n_wait else "") + f" -> {out.name}")
+    ops.notify("Hàng đợi xong", f"{n_ok}/{len(results)} video thành công"
+               + (f", {n_wait} video chờ hình Flow (lần chạy sau làm tiếp)" if n_wait else "") + ". Mở tab Duyệt để xem.",
                "ok" if n_ok == len(results) else "warn")
     log("Việc của bạn: mở tab Duyệt, xem từng video, tích checklist rồi bấm Duyệt (tự xếp lịch đăng).")
 

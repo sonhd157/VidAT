@@ -159,30 +159,6 @@ def extract_json(text: str) -> dict:
     return json.loads(text[start : end + 1])
 
 
-def clean_card(c) -> dict | None:
-    """Thẻ đồ họa thông tin hợp lệ (checklist/steps/compare/stat), cắt ngắn để vừa khung; sai dạng -> bỏ."""
-    if not isinstance(c, dict) or c.get("type") not in ("checklist", "steps", "compare", "stat"):
-        return None
-    short = lambda x, n=60: re.sub(r"\s+", " ", str(x)).strip()[:n]  # noqa: E731
-    out = {"type": c["type"], "title": short(c.get("title", ""), 48)}
-    if c["type"] == "compare":
-        do = [short(x) for x in c.get("do", []) if str(x).strip()][:3]
-        dont = [short(x) for x in c.get("dont", []) if str(x).strip()][:3]
-        if not do or not dont:
-            return None
-        out.update(do=do, dont=dont)
-    elif c["type"] == "stat":
-        if not str(c.get("value", "")).strip():
-            return None
-        out.update(value=short(c["value"], 12), label=short(c.get("label", ""), 80), source=short(c.get("source", ""), 60))
-    else:
-        items = [short(x) for x in c.get("items", []) if str(x).strip()][:5]
-        if len(items) < 2:
-            return None
-        out["items"] = items
-    return out
-
-
 def validate_script(d: dict) -> dict:
     scenes = d.get("scenes")
     if not isinstance(scenes, list) or not scenes:
@@ -195,7 +171,7 @@ def validate_script(d: dict) -> dict:
         if s.get("chapter") is not None:
             s["chapter"] = str(s["chapter"]).strip()
         s["highlight"] = [h for h in s.get("highlight", []) if h and h in s["text"]]
-        card = clean_card(s.get("card"))
+        card = __import__("compose").clean_card(s.get("card"))
         if card and not s.get("chapter") and i > 0:
             s["card"] = card
         else:
@@ -775,6 +751,73 @@ def master_audio(job: Path, args) -> Path:
     return out
 
 
+# ---------------------------------------------------------------- chờ hình (Flow hết lượt / cần người dùng)
+WAIT_URGENT_H = 48   # còn ít hơn chừng này giờ tới khung đăng đã định: không chờ, dựng bằng đồ họa
+WAIT_MAX_DAYS = 3    # đã chờ quá chừng này ngày: thôi chờ
+DEFER_STAGES = ("kit", "seo", "sources")  # việc chỉ cần Claude, làm trước trong lúc chờ hình
+
+
+def _job_json(job: Path) -> dict:
+    f = job / "job.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def waiting_info(job: Path) -> dict:
+    return _job_json(job).get("waiting_media") or {}
+
+
+def media_urgent(job: Path, now: datetime | None = None) -> str:
+    """Lý do không nên chờ hình nữa ('' = vẫn chờ được)."""
+    now = now or datetime.now().astimezone()
+    slot = plan_info(job).get("slot") or ""
+    if slot:
+        try:
+            at = datetime.fromisoformat(slot)
+            at = at if at.tzinfo else at.astimezone()
+            if (at - now).total_seconds() < WAIT_URGENT_H * 3600:
+                return f"còn dưới {WAIT_URGENT_H} giờ tới giờ đăng đã định ({slot[:16].replace('T', ' ')})"
+        except ValueError:
+            pass
+    since = waiting_info(job).get("since")
+    if since:
+        try:
+            s = datetime.fromisoformat(since)
+            s = s if s.tzinfo else s.astimezone()
+            if (now - s).total_seconds() > WAIT_MAX_DAYS * 86400:
+                return f"đã chờ hình quá {WAIT_MAX_DAYS} ngày"
+        except ValueError:
+            pass
+    return ""
+
+
+def _set_waiting(job: Path, kind: str | None, msg: str = "") -> None:
+    jf = job / "job.json"
+    d = _job_json(job)
+    if kind is None:
+        if d.pop("waiting_media", None) is None:
+            return
+    else:
+        old = d.get("waiting_media") or {}
+        d["waiting_media"] = {"kind": kind, "msg": msg[:300], "since": old.get("since") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+                              "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "tries": int(old.get("tries", 0)) + 1}
+    jf.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _try_defer(job: Path, args, kind: str, msg: str) -> bool:
+    """Flow không dùng được: chờ hình (True) hay dựng ngay bằng đồ họa (False)."""
+    if getattr(args, "flow_limit", "wait") != "wait" or args.only_stage or args.strict_flow:
+        return False
+    why = media_urgent(job)
+    if why:
+        log(f"  Không chờ hình: {why} -> cảnh thiếu hình dùng đồ họa chuyển động")
+        return False
+    _set_waiting(job, kind, msg)
+    args._defer = True
+    log(f"  ⏸ CHỜ HÌNH: {msg[:160]}. Làm trước phần chỉ cần Claude; lần chạy hàng đợi sau (Flow ổn) sẽ làm tiếp từ "
+        f"bước Ảnh/clip Flow. Quá {WAIT_MAX_DAYS} ngày hoặc sát giờ đăng ({WAIT_URGENT_H} giờ) thì dựng bằng đồ họa.")
+    return True
+
+
 # ---------------------------------------------------------------- stage 2b: media (Google Flow)
 def stage_media(job: Path, args) -> None:
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
@@ -805,7 +848,12 @@ def stage_media(job: Path, args) -> None:
         _flow_issue(job, None)
         return
     if args.no_flow:
-        log(f"--no-flow: bỏ qua {len(todo)} mục Flow, cảnh đó dùng hình vẽ")
+        log(f"--no-flow: bỏ qua {len(todo)} mục Flow, cảnh đó dùng đồ họa")
+        return
+    if getattr(args, "defer_media", False):  # hàng đợi đã biết Flow không dùng được: chờ hình hoặc dựng bằng đồ họa
+        if not _try_defer(job, args, "defer", "Flow chưa dùng được trong lần chạy này"):
+            log(f"  bỏ qua {len(todo)} mục Flow lần này, cảnh thiếu hình dùng đồ họa chuyển động")
+            _set_waiting(job, None)
         return
     from flow_client import FlowNeedsUser, FlowQuotaError
 
@@ -818,28 +866,32 @@ def stage_media(job: Path, args) -> None:
     try:
         _flow_items(job, args, todo, long, failed, dbg)
     except FlowNeedsUser as e:
-        # chưa đăng nhập / CAPTCHA / giao diện Flow đổi: video vẫn ra bằng hình vẽ, người duyệt được nhắc rõ
+        # chưa đăng nhập / CAPTCHA / giao diện Flow đổi: video vẫn ra bằng đồ họa (hoặc chờ hình), người duyệt được nhắc rõ
         if args.strict_flow:
             raise
-        log(f"  ⛔ Flow cần bạn: {e} -> các cảnh chưa có media dùng hình vẽ")
         failed[:] = sorted({i for _, i, _, out in todo if not out.exists()} - {0})
         _flow_issue(job, "needs_user", str(e), failed, dbg)
+        if _try_defer(job, args, "needs_user", f"Flow cần bạn: {e}"):
+            return
+        log(f"  ⛔ Flow cần bạn: {e} -> các cảnh chưa có media dùng đồ họa")
         return
     except FlowQuotaError as e:
         _flow_issue(job, "quota", str(e), failed, dbg)
+        _try_defer(job, args, "quota", f"Flow hết lượt: {e}")
         return
     except Exception as e:  # noqa: BLE001  (Chrome không mở được, profile bị khóa...): vẫn ra video
         if args.strict_flow:
             raise
-        log(f"  ⛔ Flow lỗi: {str(e).splitlines()[0][:200]} -> các cảnh chưa có media dùng hình vẽ")
+        log(f"  ⛔ Flow lỗi: {str(e).splitlines()[0][:200]} -> các cảnh chưa có media dùng đồ họa")
         failed[:] = sorted({i for _, i, _, out in todo if not out.exists()} - {0})
         _flow_issue(job, "needs_user", str(e).splitlines()[0][:300], failed, dbg)
         return
     if failed:
-        log(f"Các cảnh {failed} không có media Flow, sẽ dùng hình vẽ thay thế")
+        log(f"Các cảnh {failed} không có media Flow, sẽ dùng đồ họa thay thế")
         _flow_issue(job, "items", "một số cảnh tạo ảnh/clip lỗi", failed, dbg)
     else:
         _flow_issue(job, None)
+    _set_waiting(job, None)
 
 
 def _flow_issue(job: Path, kind: str | None, msg: str = "", scenes: list[int] | None = None,
@@ -858,7 +910,7 @@ def _flow_issue(job: Path, kind: str | None, msg: str = "", scenes: list[int] | 
     what = {"needs_user": "Flow cần bạn xử lý (đăng nhập lại, CAPTCHA hoặc giao diện Flow đã đổi)",
             "quota": "Flow báo hết lượt tạo trong hôm nay", "items": "Một số cảnh Flow tạo lỗi"}[kind]
     lines = [f"# Flow: {what}", "", f"Chi tiết: {msg}", "",
-             f"- [ ] {what}: cảnh {', '.join(map(str, scenes)) or '-'} đang dùng hình vẽ. Muốn có ảnh Flow: xử lý xong rồi "
+             f"- [ ] {what}: cảnh {', '.join(map(str, scenes)) or '-'} đang chờ hình hoặc dùng đồ họa. Muốn có ảnh Flow: xử lý xong rồi "
              f"chạy lại từ bước **Ảnh/clip Flow** (Thư viện)."]
     if shots:
         lines += ["", "Ảnh chụp màn hình lúc lỗi (trong thư mục flow-debug của video): " + ", ".join(shots)]
@@ -906,7 +958,7 @@ def _flow_items(job: Path, args, todo: list, long: bool, failed: list[int], dbg:
             except FlowQuotaError as e:
                 quota = str(e)
                 failed.append(i)
-                log(f"  ⚠ {e} -> các cảnh còn lại dùng hình vẽ; chạy lại từ bước Ảnh/clip Flow khi Flow hết hạn chế")
+                log(f"  ⚠ {e} -> các cảnh còn lại dùng đồ họa; chạy lại từ bước Ảnh/clip Flow khi Flow hết hạn chế")
             except Exception as e:  # noqa: BLE001
                 log(f"  cảnh {i} ({kind}) lỗi: {str(e).splitlines()[0]}")
                 fs.snapshot(dbg / f"scene-{i}.png")
@@ -1033,13 +1085,25 @@ def stage_compose(job: Path, args) -> None:
         brand["html"] = (f'<div id="brand" class="clip{"" if brand["logo"] else " mono"}" data-start="0" '
                          f'data-duration="__TOTAL__" data-track-index="6" data-layout-allow-safe-zone="true">{inner}</div>')
 
+    def media_of(i):
+        flow_file = proj / "assets" / "flow" / f"scene-{i + 1}.mp4"
+        img_file = next((q for e in (".png", ".jpg", ".jpeg", ".webp")
+                         if (q := proj / "assets" / "img" / f"scene-{i + 1}{e}").exists()), None)
+        return flow_file, img_file
+
+    if not getattr(args, "no_motion", False):
+        # cảnh không có ảnh/clip (Flow hết lượt, --no-flow...): đồ họa chuyển động thay hình tròn mặc định
+        import motion
+        try:
+            motion.plan(job, script, lambda i: media_of(i)[0].exists() or media_of(i)[1] is not None, log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Đồ họa chuyển động lỗi ({str(e)[:150]}), dùng hình vẽ")
+
     def art_for(i, sc):
         tm = timing["scenes"][i]
         if sc.get("card"):
             return "card", "", ""
-        flow_file = proj / "assets" / "flow" / f"scene-{i + 1}.mp4"
-        img_file = next((q for e in (".png", ".jpg", ".jpeg", ".webp")
-                         if (q := proj / "assets" / "img" / f"scene-{i + 1}{e}").exists()), None)
+        flow_file, img_file = media_of(i)
         if sc.get("image_prompt") and not img_file and not flow_file.exists():
             flow_list.append(f"- Cảnh {i + 1} -> ảnh `img/scene-{i + 1}.png` (9:16): {script.get('style', '')} {sc['image_prompt']}".strip())
         if sc.get("flow_prompt") and not flow_file.exists():
@@ -1048,6 +1112,8 @@ def stage_compose(job: Path, args) -> None:
             return "video", f"assets/flow/scene-{i + 1}.mp4", ""
         if img_file:
             return "img", f"assets/img/{img_file.name}", ""
+        if sc.get("mg") and not getattr(args, "no_motion", False):
+            return "card", "", ""
         return "svg", "", sanitize_svg(sc["svg"]) if sc.get("svg") else default_art(i)
 
     index = C.build(job, proj, script, timing, args, brand, art_for, log)
@@ -1124,11 +1190,45 @@ def render_chunks(job: Path, proj: Path, base: list[str], total: float) -> None:
         p.unlink(missing_ok=True)
 
 
+def docker_sees(proj: Path) -> bool:
+    """Docker Desktop có thấy đúng thư mục project không. Ổ USB cắm SAU khi Docker khởi động thì máy ảo chỉ thấy
+    thư mục rỗng: render báo "No index.html file found"."""
+    try:
+        p = proj.resolve()
+        # gắn gốc ổ đĩa (không gắn thẳng thư mục video: tránh Docker giữ khóa thư mục đó)
+        rel = "/".join(p.relative_to(p.anchor).parts)
+        r = subprocess.run(["docker", "run", "--rm", "--entrypoint", "test", "-v", f"{p.anchor}:/d:ro",
+                            f"hyperframes-renderer:{HF_VERSION}", "-f", f"/d/{rel}/index.html"],
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return True  # không kiểm được thì cứ render như cũ
+
+
+STAGE_DIR = ROOT / ".render-stage"  # ổ của mã nguồn (Docker luôn thấy), xóa sau mỗi lần render
+
+
 def stage_render(job: Path, args) -> None:
     proj = job / "project"
     (proj / "out").mkdir(exist_ok=True)
     mode = [] if args.no_docker else ["--docker"]
     log("Render" + (" bằng Docker..." if mode else " local..."))
+    work = proj
+    if mode and not docker_sees(proj):
+        log("Docker không thấy thư mục dữ liệu (ổ ngoài cắm sau khi Docker Desktop chạy?): dựng tạm trong "
+            f"{STAGE_DIR.name}/ rồi chép kết quả về. Khởi động lại Docker Desktop để render thẳng trên ổ ngoài.")
+        work = STAGE_DIR / job.name
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(proj, work, ignore=shutil.ignore_patterns("out"))
+        (work / "out").mkdir(exist_ok=True)
+    try:
+        _render(job, proj, work, mode, args)
+    finally:
+        if work != proj:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def _render(job: Path, proj: Path, work: Path, mode: list, args) -> None:
     long = json.loads((job / "script.json").read_text(encoding="utf-8")).get("format") == "long"
     preview = bool(getattr(args, "preview", False)) and not getattr(args, "final", False)
     extra = ["--fps", "30", "--crf", "20"] if long else []
@@ -1137,17 +1237,20 @@ def stage_render(job: Path, args) -> None:
         log("Bản xem nhanh (12 hình/giây) để duyệt; bấm Duyệt sẽ render bản cuối 1080p 30 hình/giây rồi mới tải lên")
     workers = render_workers(args)
     extra += ["--workers", workers]
-    final = proj / "out" / "final.mp4"
+    final = work / "out" / "final.mp4"
     final.unlink(missing_ok=True)
     total = json.loads((job / "timing.json").read_text(encoding="utf-8")).get("total", 0) \
         if (job / "timing.json").exists() else 0
     if workers != "auto" and total > CHUNK_S * 1.3:
-        render_chunks(job, proj, mode + extra, total)
+        render_chunks(job, work, mode + extra, total)
     else:
-        r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], proj, timeout=4 * 3600 if long else 1800)
+        r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], work, timeout=4 * 3600 if long else 1800)
         if not final.exists():
             (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
             raise SystemExit("Render lỗi, xem render.log")
+    if work != proj:
+        shutil.copy(final, proj / "out" / "final.mp4")
+        final = proj / "out" / "final.mp4"
     dest = job / f"{job.name}.mp4"
     shutil.copy(final, dest)
     (job / "render.json").write_text(json.dumps({"mode": "preview" if preview else "final",
@@ -1625,7 +1728,7 @@ def main() -> None:
     ap.add_argument("--max-credits", type=int, default=30, help="tối đa credit Flow cho MỖI ảnh/video (mặc định 30)")
     ap.add_argument("--headless", action="store_true", help="chạy Chrome của Flow ẩn")
     ap.add_argument("--strict-flow", action="store_true",
-                    help="Flow cần đăng nhập/CAPTCHA thì dừng hẳn (mặc định: dùng hình vẽ, ghi nhắc trong tab Duyệt)")
+                    help="Flow cần đăng nhập/CAPTCHA thì dừng hẳn (mặc định: chờ hình hoặc dùng đồ họa, ghi nhắc trong tab Duyệt)")
     ap.add_argument("--flow", action="store_true", help="thêm 1 clip video Flow cho cảnh hook (tốn credit)")
     ap.add_argument("--script", help="file script.json tự viết (bỏ qua bước Claude)")
     ap.add_argument("--from-stage", choices=STAGES, default="script")
@@ -1636,6 +1739,12 @@ def main() -> None:
                     help="phong cách phụ đề")
     ap.add_argument("--transition", choices=["mix", "fade", "push", "zoom", "flash", "leak", "slide"], default="mix",
                     help="chuyển cảnh (mix: luân phiên)")
+    ap.add_argument("--flow-limit", choices=["wait", "motion"], default="wait",
+                    help="Flow hết lượt/cần đăng nhập: wait = chờ hình (làm phần Claude trước, hàng đợi sau làm tiếp), "
+                         "motion = dựng ngay bằng đồ họa chuyển động")
+    ap.add_argument("--defer-media", action="store_true",
+                    help="(hàng đợi) Flow đang không dùng được: chờ hình thay vì gọi Flow")
+    ap.add_argument("--no-motion", action="store_true", help="cảnh thiếu ảnh/clip dùng hình vẽ đơn giản thay đồ họa chuyển động (motion.py)")
     ap.add_argument("--no-library", action="store_true", help="không dùng lại ảnh/clip từ thư viện kênh (library.py)")
     ap.add_argument("--shorts-after", action="store_true",
                     help="video dài: làm xong thì cắt thêm 3 Shorts dẫn về video gốc (shorts_from_long.py)")
@@ -1711,12 +1820,22 @@ def main() -> None:
             raise
         __import__("usage").note(stage_seconds={st: time.time() - t0})
         k += 1
+        if getattr(args, "_defer", False):  # chờ hình: chỉ làm tiếp các bước chỉ cần Claude rồi dừng
+            args._defer = False
+            stages = stages[:k] + [s for s in stages[k:] if s in DEFER_STAGES]
+            args._waiting = True
+            continue
         back = getattr(args, "_rerun_from", None)
         if back:  # một bước yêu cầu làm lại từ bước trước (vd lời đọc đổi sau kiểm tra quảng cáo)
             args._rerun_from = None
             stages = STAGES[STAGES.index(back):]
             k = 0
     mark_failed(job, None, None)
+    if getattr(args, "_waiting", False):
+        log("CHỜ HÌNH: đã làm phần chỉ cần Claude, video sẽ được làm tiếp khi Flow dùng được "
+            f"(hoặc bấm 'Làm ngay bằng đồ họa' trong Thư viện)")
+        return
+    _set_waiting(job, None)
     log("XONG")
     if args.shorts_after and not args.only_stage and args.format == "long":
         log("== Cắt 3 Shorts dẫn về video này")

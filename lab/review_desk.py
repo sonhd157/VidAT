@@ -32,11 +32,14 @@ def save_meta(job: Path, meta: dict) -> None:
 
 
 def state(job: Path) -> str:
-    """chưa xong | chờ duyệt | cần sửa | đã duyệt | đã đăng"""
+    """chưa xong | chờ hình | chờ duyệt | cần sửa | đã duyệt | đã đăng"""
     meta = meta_of(job)
     if meta.get("youtube", {}).get("id"):  # kể cả khi video đã được dọn sau 8 ngày (chỉ còn hồ sơ chữ)
         return "đã đăng"
     if not (job / f"{job.name}.mp4").exists() or not meta:
+        jf = job / "job.json"
+        if jf.exists() and json.loads(jf.read_text(encoding="utf-8")).get("waiting_media"):
+            return "chờ hình"  # Flow hết lượt/cần đăng nhập: hàng đợi sau làm tiếp (pipeline.py: chờ hình)
         return "chưa xong"
     st = meta.get("approval", {}).get("status")
     return {"approved": "đã duyệt", "needs_fix": "cần sửa"}.get(st, "chờ duyệt")

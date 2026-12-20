@@ -87,6 +87,14 @@ Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok
   đề karaoke, thẻ thông tin phải chuyển thành hình không chữ); (B) giữ cách hiện tại: mỗi ngôn ngữ một video riêng
   (`localize.py`, đã có); (C) kết hợp: bản sạch cho rãnh phụ, bản chính giữ chữ in. Chưa kiểm chứng API YouTube có cho
   tải rãnh âm thanh phụ hay chỉ làm trong YouTube Studio.
+- **Cảnh quay thật của bạn** (đề xuất 20/12/2026, khi Flow hết lượt mà vẫn cần hình): bạn thả ảnh/clip tự quay (điện
+  thoại, màn hình, tay làm mẫu...) vào thư mục của kênh; Claude xem vài khung hình của từng file, gắn nhãn người/bối
+  cảnh/hành động rồi nạp vào thư viện kênh (`library.py`); bước media ưu tiên cảnh quay thật hơn Flow khi khớp nội dung.
+  Lợi ích kép: không tốn lượt Flow và giảm rủi ro "inauthentic content" (YPP) vì video có phần do người thật làm. Cần quyết
+  trước: có lọc mặt người qua đường, biển số không; kích thước tối đa mỗi file.
+- **Phương án khác khi Flow hết lượt (chưa chọn):** Stable Diffusion chạy trên máy (GTX 1650 4 GB: chạy được bản nhẹ như SD 1.5,
+  chất lượng thấp hơn Flow, chưa đo tốc độ trên máy này, nặng máy khi chạy cùng render); ảnh giấy phép mở (Wikimedia Commons,
+  Openverse: miễn phí, phải ghi công từng ảnh và kiểm giấy phép, ít ảnh hợp người lớn tuổi Việt Nam).
 
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"
 1. **Hàng đợi sản xuất ban đêm**: chọn 5-10 ý tưởng từ báo cáo ngách, tool chạy lần lượt qua đêm (Flow và render là

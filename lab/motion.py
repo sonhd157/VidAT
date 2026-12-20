@@ -1,0 +1,188 @@
+"""Cảnh đồ họa chuyển động (motion graphics) cho cảnh không có ảnh/clip.
+
+Khi Flow hết lượt, cần người dùng, hoặc chạy --no-flow, các cảnh không có ảnh/clip trước đây chỉ có hình tròn mặc định.
+Module này gọi Claude MỘT lần cho cả video: mỗi cảnh thiếu hình được chọn một mẫu đồ họa và điền nội dung
+từ đúng lời đọc của cảnh đó. compose.py dựng các mẫu bằng HTML/GSAP (cùng hệ "thẻ" với card).
+
+Mẫu: kinetic, icons, quote, question, timeline, bars, keyword + checklist, steps, compare, stat (của card).
+Kết quả lưu vào script.json: scenes[i]["mg"]. Cảnh có ảnh/clip sau này (chạy lại từ media) vẫn ưu tiên ảnh/clip.
+
+Chống bịa số: mọi chữ số trong mẫu phải có trong lời đọc của cảnh; sai thì bỏ mẫu đó.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+TYPES = ("kinetic", "icons", "quote", "question", "timeline", "bars", "keyword",
+         "checklist", "steps", "compare", "stat")
+CENTER = ("kinetic", "quote", "question", "keyword")  # khối giữa khung, không tiêu đề
+BGS = 4  # số kiểu nền (compose.py: .card.bg0 .. .bg3)
+
+PROMPT = """Bạn là người dựng đồ họa chuyển động (motion graphics) cho video {fmt}, ngôn ngữ "{lang}".
+Các cảnh dưới đây KHÔNG có ảnh/clip; mỗi cảnh cần một khung đồ họa chữ + biểu tượng, dựng bằng code, hiện cùng lời đọc.
+Chủ đề video: {title}
+
+Cảnh cần đồ họa (số thứ tự, lời đọc):
+{scenes}
+
+Chọn cho MỖI cảnh một mẫu, nội dung LẤY TỪ ĐÚNG LỜI ĐỌC của cảnh đó (không thêm ý, không thêm số liệu):
+- "kinetic": {{"lines": ["2-3 dòng, mỗi dòng ≤ 5 từ, tóm câu chính"], "em": "1 từ trong lines cần nhấn"}}
+- "icons": {{"title": "≤ 6 từ", "items": [{{"icon": "1 emoji", "label": "≤ 3 từ"}}, ...2-4 mục]}}
+- "quote": {{"text": "câu nói ≤ 16 từ có trong lời đọc", "by": "người nói nếu lời đọc nêu tên, không thì để trống"}}
+- "question": {{"text": "câu hỏi ≤ 12 từ"}}
+- "timeline": {{"title": "≤ 6 từ", "items": [{{"when": "≤ 12 ký tự (sáng, bước 1, 7 giờ...)", "what": "≤ 6 từ"}}, ...2-4]}}
+- "bars": {{"title": "≤ 6 từ", "unit": "đơn vị", "items": [{{"label": "≤ 3 từ", "value": số}}, ...2-4]}}
+  CHỈ khi lời đọc nêu rõ từng con số; không có số thì không dùng.
+- "keyword": {{"word": "1-3 từ then chốt", "sub": "≤ 8 từ giải thích"}}
+- "checklist" / "steps": {{"title": "≤ 6 từ", "items": ["mỗi ý ≤ 7 từ", ...2-4]}}
+- "compare": {{"title": "≤ 6 từ", "do": ["≤ 3 ý nên"], "dont": ["≤ 3 ý tránh"]}}
+- "stat": {{"value": "con số có trong lời đọc", "label": "≤ 10 từ", "source": "nguồn nếu lời đọc nêu"}}
+
+Quy tắc:
+- Đa dạng: hai cảnh liền nhau KHÔNG cùng mẫu; cả video không dùng một mẫu quá 1/3 số cảnh.
+- Hợp nội dung: liệt kê -> checklist/icons; trình tự/thời gian -> steps/timeline; đúng-sai -> compare;
+  câu hỏi tu từ -> question; câu chốt/lời khuyên -> keyword/kinetic; trích lời -> quote.
+- Emoji đơn giản, dễ hiểu (🍎 💧 🛏️ 🚶 ⏰ ❤️ ...), không dùng logo, cờ hay biểu tượng thương hiệu.
+- Các ý theo đúng thứ tự lời đọc.
+
+Chỉ trả JSON: {{"scenes": [{{"i": số thứ tự cảnh, "type": "...", ...các trường của mẫu}}]}}"""
+
+
+def _short(x, n: int = 60) -> str:
+    return re.sub(r"\s+", " ", str(x or "")).strip()[:n]
+
+
+def _digits_ok(m: dict, text: str) -> bool:
+    """Mọi cụm chữ số trong mẫu phải xuất hiện trong lời đọc (chống bịa số)."""
+    have = set(re.findall(r"\d+", text.replace(".", "").replace(",", "")))
+    blob = json.dumps({k: v for k, v in m.items() if k not in ("type", "bg")}, ensure_ascii=False)
+    for d in re.findall(r"\d+(?:[.,]\d+)?", blob):
+        if d.replace(".", "").replace(",", "") not in have:
+            return False
+    return True
+
+
+def _icon(x) -> str:
+    x = str(x or "").strip()
+    return x if x and len(x) <= 8 and not re.search(r"[\w<>&\"']", x) else "•"
+
+
+def clean(m, text: str) -> dict | None:
+    """Kiểm và cắt ngắn một mẫu; sai dạng hoặc có số không có trong lời đọc -> None."""
+    if not isinstance(m, dict) or m.get("type") not in TYPES:
+        return None
+    t = m["type"]
+    out: dict = {"type": t}
+    if t in ("checklist", "steps", "compare", "stat"):
+        from compose import clean_card
+        c = clean_card(m)
+        if not c:
+            return None
+        out = c
+    elif t == "kinetic":
+        lines = [_short(x, 40) for x in m.get("lines", []) if str(x).strip()][:3]
+        if not lines:
+            return None
+        em = _short(m.get("em"), 30)
+        out.update(lines=lines, em=em if em and any(em.lower() in ln.lower() for ln in lines) else "")
+    elif t == "icons":
+        items = [{"icon": _icon(x.get("icon")), "label": _short(x.get("label"), 28)}
+                 for x in m.get("items", []) if isinstance(x, dict) and str(x.get("label", "")).strip()][:4]
+        if len(items) < 2:
+            return None
+        out.update(title=_short(m.get("title"), 48), items=items)
+    elif t == "quote":
+        tx = _short(m.get("text"), 120)
+        if not tx:
+            return None
+        out.update(text=tx, by=_short(m.get("by"), 40))
+    elif t == "question":
+        tx = _short(m.get("text"), 90)
+        if not tx:
+            return None
+        out.update(text=tx if tx.endswith("?") else tx + "?")
+    elif t == "timeline":
+        items = [{"when": _short(x.get("when"), 14), "what": _short(x.get("what"), 48)}
+                 for x in m.get("items", []) if isinstance(x, dict) and str(x.get("what", "")).strip()][:4]
+        if len(items) < 2:
+            return None
+        out.update(title=_short(m.get("title"), 48), items=items)
+    elif t == "bars":
+        items = []
+        for x in m.get("items", []):
+            try:
+                v = float(str(x.get("value")).replace(",", "."))
+            except (TypeError, ValueError, AttributeError):
+                return None
+            if v < 0 or not str(x.get("label", "")).strip():
+                return None
+            items.append({"label": _short(x.get("label"), 28), "value": round(v, 2)})
+        if not 2 <= len(items) <= 4 or max(i["value"] for i in items) <= 0:
+            return None
+        out.update(title=_short(m.get("title"), 48), unit=_short(m.get("unit"), 14), items=items)
+    elif t == "keyword":
+        w = _short(m.get("word"), 32)
+        if not w:
+            return None
+        out.update(word=w, sub=_short(m.get("sub"), 70))
+    return out if _digits_ok(out, text) else None
+
+
+def fallback(sc: dict) -> dict | None:
+    """Không có mẫu từ Claude: dùng tiêu đề cảnh ("big") làm từ khóa, không có thì để hình mặc định."""
+    big = _short(sc.get("big"), 32)
+    return {"type": "keyword", "word": big, "sub": ""} if big and _digits_ok({"w": big}, sc.get("text", "")) else None
+
+
+def plan(job: Path, script: dict, has_media, log=print, ask=None) -> int:
+    """Điền scenes[i]["mg"] cho cảnh thiếu ảnh/clip (chưa có card/mg). Ghi lại script.json. Trả số cảnh đã điền."""
+    scenes = script.get("scenes", [])
+    todo = [i for i, sc in enumerate(scenes) if not sc.get("card") and not sc.get("mg") and not has_media(i)]
+    if not todo:
+        return 0
+    if ask is None:
+        from analyzer import ask_claude as ask
+    lines = "\n".join(f"{i + 1}. {_short(scenes[i].get('text'), 600)}" for i in todo)
+    got: dict[int, dict] = {}
+    try:
+        res = ask(PROMPT.format(fmt="dài 16:9" if script.get("format") == "long" else "ngắn dọc 9:16",
+                                lang=script.get("lang", "vi"), title=_short(script.get("title"), 120), scenes=lines))
+        for m in res.get("scenes", []) if isinstance(res, dict) else []:
+            try:
+                i = int(m.get("i")) - 1
+            except (TypeError, ValueError):
+                continue
+            if i in todo and (c := clean(m, scenes[i].get("text", ""))):
+                got[i] = c
+    except Exception as e:  # noqa: BLE001
+        log(f"Đồ họa chuyển động: Claude lỗi ({str(e)[:120]}), dùng mẫu từ khóa")
+    n = 0
+    prev_type = None
+    for k, i in enumerate(todo):
+        c = got.get(i) or fallback(scenes[i])
+        if not c:
+            continue
+        if prev_type == c["type"] and todo[k - 1] == i - 1:
+            log(f"  cảnh {i + 1}: trùng mẫu {c['type']} với cảnh trước (giữ, khác nền)")
+        c["bg"] = k % BGS
+        scenes[i]["mg"] = c
+        prev_type = c["type"]
+        n += 1
+    (job / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    kinds = {}
+    for i in todo:
+        if scenes[i].get("mg"):
+            kinds[scenes[i]["mg"]["type"]] = kinds.get(scenes[i]["mg"]["type"], 0) + 1
+    log(f"Đồ họa chuyển động: {n}/{len(todo)} cảnh thiếu hình ({', '.join(f'{k} {v}' for k, v in kinds.items())})")
+    return n
+
+
+def clear(job: Path) -> int:
+    """Xóa mọi mẫu mg (để Claude chọn lại)."""
+    f = job / "script.json"
+    s = json.loads(f.read_text(encoding="utf-8"))
+    n = sum(1 for sc in s.get("scenes", []) if sc.pop("mg", None))
+    f.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+    return n

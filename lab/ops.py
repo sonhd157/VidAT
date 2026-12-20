@@ -193,10 +193,10 @@ def health(category: str | None = None, flow: bool = False, need_upload: bool = 
 
     prof = ROOT / ".flow-profile"
     if not prof.exists():
-        add("Google Flow", "warn", "chưa đăng nhập: video dùng hình vẽ thay ảnh Flow")
+        add("Google Flow", "warn", "chưa đăng nhập: hàng đợi sẽ cho video chờ hình (sát giờ đăng thì dựng bằng đồ họa)")
     elif flow:
         good, why = flow_login_ok()
-        add("Google Flow", "ok" if good else "warn", why if good else f"{why} -> video dùng hình vẽ, đăng nhập lại ở Cài đặt")
+        add("Google Flow", "ok" if good else "warn", why if good else f"{why} -> video chờ hình hoặc dùng đồ họa, đăng nhập lại ở Cài đặt")
     else:
         add("Google Flow", "ok", "có profile (chưa mở kiểm tra đăng nhập)")
 

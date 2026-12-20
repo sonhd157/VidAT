@@ -38,7 +38,32 @@ def esc(s: str) -> str:
 
 
 # ---------------------------------------------------------------- thẻ đồ họa thông tin
+def clean_card(c) -> dict | None:
+    """Thẻ đồ họa thông tin hợp lệ (checklist/steps/compare/stat), cắt ngắn để vừa khung; sai dạng -> bỏ."""
+    if not isinstance(c, dict) or c.get("type") not in ("checklist", "steps", "compare", "stat"):
+        return None
+    short = lambda x, n=60: re.sub(r"\s+", " ", str(x)).strip()[:n]  # noqa: E731
+    out = {"type": c["type"], "title": short(c.get("title", ""), 48)}
+    if c["type"] == "compare":
+        do = [short(x) for x in c.get("do", []) if str(x).strip()][:3]
+        dont = [short(x) for x in c.get("dont", []) if str(x).strip()][:3]
+        if not do or not dont:
+            return None
+        out.update(do=do, dont=dont)
+    elif c["type"] == "stat":
+        if not str(c.get("value", "")).strip():
+            return None
+        out.update(value=short(c["value"], 12), label=short(c.get("label", ""), 80), source=short(c.get("source", ""), 60))
+    else:
+        items = [short(x) for x in c.get("items", []) if str(x).strip()][:5]
+        if len(items) < 2:
+            return None
+        out["items"] = items
+    return out
+
+
 def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi") -> str:
+    """Thẻ đồ họa (card trong kịch bản) và cảnh đồ họa chuyển động (mg của motion.py) dùng chung khung này."""
     from i18n import t as tr
 
     t = c["type"]
@@ -53,42 +78,70 @@ def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: st
         src = f'<div class="csrc">{tr(lang, "source")}: {esc(c["source"])}</div>' if c.get("source") else ""
         inner = (f'<div class="cstat"><div class="cval" id="a{i}v">{esc(c["value"])}</div>'
                  f'<div class="clab" id="a{i}l">{esc(c.get("label", ""))}</div>{src}</div>')
+    elif t == "kinetic":
+        em = (c.get("em") or "").lower()
+        rows = []
+        for k, ln in enumerate(c["lines"]):
+            ws = "".join(f'<span class="kw{" em" if em and _norm(w) == _norm(em) else ""}">{esc(w)}</span> ' for w in ln.split())
+            rows.append(f'<div class="kln" id="a{i}r{k}">{ws}</div>')
+        inner = '<div class="mkin">' + "".join(rows) + "</div>"
+    elif t == "quote":
+        by = f'<div class="qby" id="a{i}b">— {esc(c["by"])}</div>' if c.get("by") else ""
+        ws = "".join(f'<span class="qw">{esc(w)}</span> ' for w in c["text"].split())
+        inner = f'<div class="mquote"><div class="qmark" id="a{i}m">“</div><div class="qtx">{ws}</div>{by}</div>'
+    elif t == "question":
+        inner = (f'<div class="mques"><div class="qbig" id="a{i}m">?</div>'
+                 f'<div class="qtx" id="a{i}t">{esc(c["text"])}</div></div>')
+    elif t == "keyword":
+        sub = f'<div class="ksub" id="a{i}t">{esc(c["sub"])}</div>' if c.get("sub") else ""
+        inner = (f'<div class="mkey"><div class="kword" id="a{i}m">{esc(c["word"])}</div>'
+                 f'<div class="kline" id="a{i}u"></div>{sub}</div>')
+    elif t == "icons":
+        inner = '<div class="micons">' + "".join(
+            f'<div class="ico" id="a{i}r{k}"><div class="ie">{esc(x["icon"])}</div><div class="il">{esc(x["label"])}</div></div>'
+            for k, x in enumerate(c["items"])) + "</div>"
+    elif t == "timeline":
+        inner = (f'<div class="mtime"><div class="tbar" id="a{i}u"></div>' + "".join(
+            f'<div class="tit" id="a{i}r{k}"><span class="tdot"></span><span class="twhen">{esc(x["when"])}</span>'
+            f'<span class="twhat">{esc(x["what"])}</span></div>' for k, x in enumerate(c["items"])) + "</div>")
+    elif t == "bars":
+        top = max(x["value"] for x in c["items"]) or 1
+        unit = esc(c.get("unit", ""))
+        fmt = lambda v: (f"{v:g}".replace(".", ",") if lang == "vi" else f"{v:g}")  # noqa: E731
+        inner = '<div class="mbars">' + "".join(
+            f'<div class="brow" id="a{i}r{k}"><div class="blab">{esc(x["label"])}</div><div class="btrack">'
+            f'<div class="bfill" style="width:{max(4, 100 * x["value"] / top):.1f}%"></div></div>'
+            f'<div class="bval">{fmt(x["value"])} {unit}</div></div>' for k, x in enumerate(c["items"])) + "</div>"
     else:
         rows = []
         for k, x in enumerate(c["items"]):
             mark = f'<span class="cnum">{k + 1}</span>' if t == "steps" else '<span class="cchk">✓</span>'
             rows.append(f'<div class="crow" id="a{i}r{k}">{mark}<span class="ctx">{esc(x)}</span></div>')
         inner = f'<div class="clist {t}">' + "".join(rows) + "</div>"
-    return (f'<div id="a{i}" class="bg card clip" style="z-index:{z};opacity:0" data-start="{s}" data-duration="{md}" '
-            f'data-track-index="{track}"><div class="cglow"></div><div class="cpanel">{title}{inner}</div></div>')
+    center = " center" if t in ("kinetic", "quote", "question", "keyword") else ""
+    rows_n = len(c.get("do", [])) + len(c.get("dont", [])) if t == "compare" else len(c.get("items", []))
+    if (t == "compare" and rows_n > 4) or (t in ("checklist", "steps", "timeline") and rows_n >= 4) \
+            or len(c.get("title", "")) > 24:
+        center += " dense"  # nhiều ý / tiêu đề dài: chữ nhỏ hơn để không chạm vùng phụ đề
+    bg = f' bg{int(c.get("bg", 0)) % 4}'
+    return (f'<div id="a{i}" class="bg card{bg} clip" style="z-index:{z};opacity:0" data-start="{s}" data-duration="{md}" '
+            f'data-track-index="{track}"><div class="cglow"></div><div class="cpanel{center}">{title}{inner}</div></div>')
 
 
 def _norm(w: str) -> str:
     return re.sub(r"[^\w]", "", w.lower())
 
 
-def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[str]:
-    """Các ý hiện dần: ý nào có từ khớp lời đọc thì hiện đúng lúc đọc tới, còn lại chia đều trong 75% đầu cảnh."""
+def _cue_times(texts: list[str], s: float, md: float, wt: list, text: str) -> list[float]:
+    """Thời điểm hiện từng ý: ý nào có từ khớp lời đọc thì hiện đúng lúc đọc tới, còn lại chia đều trong 75% đầu cảnh."""
     words = [_norm(w) for w in text.split()]
-    js = [f"tl.fromTo('#a{i} .cglow', {{scale:1, rotation:0}}, {{scale:1.15, rotation:8, duration:{md:.2f}, ease:'sine.inOut'}}, {s});",
-          f"tl.fromTo('#a{i} .ctl', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power3.out'}}, {s + 0.15:.3f});"]
-    if c["type"] == "stat":
-        js.append(f"tl.fromTo('#a{i}v', {{scale:0.4, opacity:0}}, {{scale:1, opacity:1, duration:0.6, ease:'back.out(1.7)'}}, {s + 0.4:.3f});")
-        js.append(f"tl.fromTo('#a{i}l', {{y:24, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power2.out'}}, {s + 0.9:.3f});")
-        return js
-    if c["type"] == "compare":
-        ids = [f"#a{i}xdo{k}" for k in range(len(c["do"]))] + [f"#a{i}xdont{k}" for k in range(len(c["dont"]))]
-        texts = c["do"] + c["dont"]
-    else:
-        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
-        texts = c["items"]
-    n = len(ids)
+    n = len(texts)
     span = max(1.2, md * 0.75 - 0.6)
     last, at_list = s + 0.5, []
     for k, tx in enumerate(texts):
         at = s + 0.6 + span * k / max(1, n)
         key = [_norm(w) for w in tx.split() if len(_norm(w)) > 2]
-        for j in range(len(words)):  # dò cụm 2 từ đầu tiên của ý trong lời đọc
+        for j in range(min(len(words), len(wt))):  # dò cụm 2 từ đầu tiên của ý trong lời đọc
             if key and words[j] == key[0] and (len(key) < 2 or words[j + 1:j + 2] == key[1:2]):
                 cand = s + wt[j][0] - 0.15
                 if cand > last:
@@ -97,10 +150,74 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
         at = max(at, last + 0.25)
         at_list.append(at)
         last = at
-    for sel, at in zip(ids, at_list):
-        js.append(f"tl.fromTo('{sel}', {{x:-60, opacity:0}}, {{x:0, opacity:1, duration:0.4, ease:'power3.out'}}, {at:.3f});")
-        if c["type"] in ("checklist", "steps"):
-            js.append(f"tl.fromTo('{sel} span:first-child', {{scale:0}}, {{scale:1, duration:0.35, ease:'back.out(2.4)'}}, {at + 0.12:.3f});")
+    return at_list
+
+
+def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[str]:
+    t = c["type"]
+    js = [f"tl.fromTo('#a{i} .cglow', {{scale:1, rotation:0}}, {{scale:1.15, rotation:8, duration:{md:.2f}, ease:'sine.inOut'}}, {s});"]
+    if c.get("title"):
+        js.append(f"tl.fromTo('#a{i} .ctl', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power3.out'}}, {s + 0.15:.3f});")
+    if t == "stat":
+        js.append(f"tl.fromTo('#a{i}v', {{scale:0.4, opacity:0}}, {{scale:1, opacity:1, duration:0.6, ease:'back.out(1.7)'}}, {s + 0.4:.3f});")
+        js.append(f"tl.fromTo('#a{i}l', {{y:24, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power2.out'}}, {s + 0.9:.3f});")
+        return js
+    if t == "quote":
+        js.append(f"tl.fromTo('#a{i}m', {{scale:2.2, opacity:0, rotation:-12}}, {{scale:1, opacity:1, rotation:0, duration:0.6, ease:'back.out(1.8)'}}, {s + 0.2:.3f});")
+        js.append(f"tl.fromTo('#a{i} .qw', {{y:26, opacity:0}}, {{y:0, opacity:1, duration:0.35, ease:'power2.out', "
+                  f"stagger:{min(0.18, max(0.05, md * 0.5 / max(1, len(c['text'].split())))):.3f}}}, {s + 0.5:.3f});")
+        if c.get("by"):
+            js.append(f"tl.fromTo('#a{i}b', {{x:40, opacity:0}}, {{x:0, opacity:1, duration:0.5, ease:'power2.out'}}, {s + min(md * 0.7, 3.0):.3f});")
+        return js
+    if t == "question":
+        js.append(f"tl.fromTo('#a{i}m', {{scale:0, rotation:-90, opacity:0}}, {{scale:1, rotation:0, opacity:1, duration:0.7, ease:'back.out(2)'}}, {s + 0.15:.3f});")
+        js.append(f"tl.to('#a{i}m', {{rotation:8, yoyo:true, repeat:{max(1, int(md / 0.9))}, duration:0.45, ease:'sine.inOut'}}, {s + 0.9:.3f});")
+        js.append(f"tl.fromTo('#a{i}t', {{y:40, opacity:0}}, {{y:0, opacity:1, duration:0.55, ease:'power3.out'}}, {s + 0.55:.3f});")
+        return js
+    if t == "keyword":
+        js.append(f"tl.fromTo('#a{i}m', {{scale:1.5, opacity:0, filter:'blur(16px)'}}, {{scale:1, opacity:1, filter:'blur(0px)', duration:0.6, ease:'power3.out'}}, {s + 0.15:.3f});")
+        js.append(f"tl.fromTo('#a{i}u', {{scaleX:0}}, {{scaleX:1, duration:0.5, ease:'power2.out'}}, {s + 0.6:.3f});")
+        if c.get("sub"):
+            js.append(f"tl.fromTo('#a{i}t', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.5, ease:'power2.out'}}, {s + 0.9:.3f});")
+        js.append(f"tl.fromTo('#a{i}m', {{letterSpacing:'0em'}}, {{letterSpacing:'0.03em', duration:{max(1.0, md - 0.8):.2f}, ease:'none'}}, {s + 0.75:.3f});")
+        return js
+    if t == "compare":
+        ids = [f"#a{i}xdo{k}" for k in range(len(c["do"]))] + [f"#a{i}xdont{k}" for k in range(len(c["dont"]))]
+        texts = c["do"] + c["dont"]
+    elif t == "kinetic":
+        ids = [f"#a{i}r{k}" for k in range(len(c["lines"]))]
+        texts = c["lines"]
+    elif t == "icons":
+        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
+        texts = [x["label"] for x in c["items"]]
+    elif t == "timeline":
+        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
+        texts = [x["what"] for x in c["items"]]
+        js.append(f"tl.fromTo('#a{i}u', {{scaleY:0}}, {{scaleY:1, duration:{min(1.6, md * 0.5):.2f}, ease:'power1.inOut'}}, {s + 0.3:.3f});")
+    elif t == "bars":
+        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
+        texts = [x["label"] for x in c["items"]]
+    else:
+        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
+        texts = c["items"]
+    for sel, at in zip(ids, _cue_times(texts, s, md, wt, text)):
+        if t == "kinetic":
+            js.append(f"tl.fromTo('{sel} .kw', {{yPercent:120, opacity:0}}, {{yPercent:0, opacity:1, duration:0.4, ease:'power3.out', stagger:0.06}}, {at:.3f});")
+            js.append(f"tl.fromTo('{sel} .em', {{scale:1}}, {{scale:1.12, duration:0.25, yoyo:true, repeat:1, ease:'power2.out'}}, {at + 0.45:.3f});")
+        elif t == "icons":
+            js.append(f"tl.fromTo('{sel}', {{scale:0.3, opacity:0, y:40}}, {{scale:1, opacity:1, y:0, duration:0.5, ease:'back.out(2)'}}, {at:.3f});")
+            js.append(f"tl.fromTo('{sel} .ie', {{rotation:-15}}, {{rotation:0, duration:0.6, ease:'elastic.out(1,0.4)'}}, {at + 0.1:.3f});")
+        elif t == "timeline":
+            js.append(f"tl.fromTo('{sel}', {{x:-50, opacity:0}}, {{x:0, opacity:1, duration:0.45, ease:'power3.out'}}, {at:.3f});")
+            js.append(f"tl.fromTo('{sel} .tdot', {{scale:0}}, {{scale:1, duration:0.35, ease:'back.out(2.6)'}}, {at + 0.05:.3f});")
+        elif t == "bars":
+            js.append(f"tl.fromTo('{sel}', {{opacity:0, y:20}}, {{opacity:1, y:0, duration:0.35, ease:'power2.out'}}, {at:.3f});")
+            js.append(f"tl.fromTo('{sel} .bfill', {{scaleX:0}}, {{scaleX:1, duration:0.8, ease:'power3.out'}}, {at + 0.1:.3f});")
+            js.append(f"tl.fromTo('{sel} .bval', {{opacity:0}}, {{opacity:1, duration:0.3}}, {at + 0.6:.3f});")
+        else:
+            js.append(f"tl.fromTo('{sel}', {{x:-60, opacity:0}}, {{x:0, opacity:1, duration:0.4, ease:'power3.out'}}, {at:.3f});")
+            if t in ("checklist", "steps"):
+                js.append(f"tl.fromTo('{sel} span:first-child', {{scale:0}}, {{scale:1, duration:0.35, ease:'back.out(2.4)'}}, {at + 0.12:.3f});")
     return js
 
 
@@ -222,11 +339,12 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         kind, src, inner = art_for(i, sc)
         z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
         if kind == "card":
-            html.append(card_html(i, sc["card"], s, md, track, 41, script.get("lang", "vi")))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+            cd = sc.get("card") or sc.get("mg")
+            html.append(card_html(i, cd, s, md, track, 41, script.get("lang", "vi")))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
             js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
             if not last:
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
-            js.extend(card_js(i, sc["card"], s, md, word_times(sc["text"].split(), job / "audio" / f"s{i}.mp3", tm["dur"]),
+            js.extend(card_js(i, cd, s, md, word_times(sc["text"].split(), job / "audio" / f"s{i}.mp3", tm["dur"]),
                               sc["text"]))
         elif kind in ("video", "img"):
             uses_media = True
@@ -426,6 +544,39 @@ TEMPLATE = """<!doctype html>
       .card .cval { font-weight:900; color:var(--accent); line-height:1; }
       .card .clab { font-weight:800; line-height:1.2; margin-top:14px; }
       .card .csrc { font-weight:600; opacity:.75; margin-top:22px; }
+      .card.bg1 { background:radial-gradient(120% 90% at 80% 20%, #3a1d5c 0%, #1a0f33 55%, #0a0618 100%); }
+      .card.bg2 { background:radial-gradient(120% 90% at 30% 80%, #0f4a4a 0%, #0a2630 55%, #050f18 100%); }
+      .card.bg3 { background:linear-gradient(160deg, #3b1f12 0%, #1d1020 55%, #0b0814 100%); }
+      .card.bg1 .cglow { left:-260px; right:auto; background:radial-gradient(circle, rgba(196,120,255,.22) 0%, rgba(196,120,255,0) 65%); }
+      .card.bg2 .cglow { top:auto; bottom:-300px; background:radial-gradient(circle, rgba(80,220,200,.2) 0%, rgba(80,220,200,0) 65%); }
+      .card.bg3 .cglow { background:radial-gradient(circle, rgba(255,120,80,.22) 0%, rgba(255,120,80,0) 65%); }
+      .card .cpanel.center { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+      .card .kln { font-weight:900; line-height:1.12; overflow:hidden; padding:4px 0; }
+      .card .kw { display:inline-block; } .card .kw.em { color:var(--accent); }
+      .card .qmark { font-weight:900; color:var(--accent); line-height:.8; font-family:Georgia, serif; }
+      .card .qtx { font-weight:800; line-height:1.25; } .card .qw { display:inline-block; }
+      .card .qby { font-weight:700; color:var(--accent); margin-top:26px; opacity:.9; }
+      .card .qbig { font-weight:900; color:var(--accent); line-height:1; text-shadow:0 12px 50px rgba(0,0,0,.5); }
+      .card .mques .qtx { margin-top:18px; }
+      .card .kword { font-weight:900; line-height:1.05; text-transform:uppercase; color:#fff; text-shadow:0 10px 40px rgba(0,0,0,.5); }
+      .card .kline { height:12px; border-radius:6px; background:var(--accent); margin:44px auto 22px; transform-origin:50% 50%; }
+      .card .ksub { font-weight:700; line-height:1.25; opacity:.92; }
+      .card .micons { display:flex; flex-wrap:wrap; justify-content:center; }
+      .card .ico { display:flex; flex-direction:column; align-items:center; background:rgba(255,255,255,.07);
+              border-radius:28px; text-align:center; }
+      .card .ie { line-height:1; }  /* emoji: renderer có sẵn Noto Color Emoji, Chrome tự dùng */
+      .card .il { font-weight:800; line-height:1.15; }
+      .card .mtime { position:relative; }
+      .card .tbar { position:absolute; top:10px; bottom:10px; border-radius:4px; background:rgba(255,255,255,.25); transform-origin:50% 0; }
+      .card .tit { position:relative; display:flex; align-items:baseline; }
+      .card .tdot { position:absolute; border-radius:50%; background:var(--accent); box-shadow:0 0 0 8px rgba(255,183,3,.2); }
+      .card .twhen { flex:0 0 auto; font-weight:900; color:var(--accent); }
+      .card .twhat { font-weight:700; line-height:1.2; }
+      .card .brow { display:grid; align-items:center; }
+      .card .blab { font-weight:700; line-height:1.15; }
+      .card .btrack { background:rgba(255,255,255,.08); border-radius:12px; overflow:hidden; }
+      .card .bfill { height:100%; border-radius:12px; background:linear-gradient(90deg, var(--accent), #ff8a3d); transform-origin:0 50%; }
+      .card .bval { font-weight:900; color:var(--accent); white-space:nowrap; }
       .kick { position:absolute; z-index:50; overflow:hidden; padding-top:10px; padding-bottom:22px; }
       .kick .kt { display:block; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
                   color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.6); }
@@ -482,6 +633,19 @@ PORTRAIT_CSS = """
       .card .ctl { font-size:62px; } .card .crow { font-size:42px; } .card .cchk, .card .cnum { width:58px; height:58px; font-size:34px; }
       .card .ccmp { flex-direction:column; gap:18px; } .card .chd { font-size:42px; } .card .cit { font-size:38px; }
       .card .cval { font-size:200px; } .card .clab { font-size:52px; } .card .csrc { font-size:30px; }
+      .card .cpanel.center { top:330px; height:640px; }
+      .card .kln { font-size:84px; } .card .qmark { font-size:200px; height:120px; } .card .qtx { font-size:60px; }
+      .card .qby { font-size:40px; } .card .qbig { font-size:300px; } .card .mques .qtx { font-size:66px; }
+      .card .kword { font-size:120px; } .card .kline { width:180px; } .card .ksub { font-size:48px; }
+      .card .micons { gap:24px; } .card .ico { width:320px; padding:28px 18px; } .card .ie { font-size:120px; }
+      .card .il { font-size:42px; margin-top:16px; }
+      .card .tbar { left:21px; width:8px; } .card .tit { padding-left:70px; margin-bottom:34px; flex-direction:column; }
+      .card .tdot { left:10px; top:14px; width:30px; height:30px; } .card .twhen { font-size:38px; } .card .twhat { font-size:46px; }
+      .card .brow { grid-template-columns:1fr; gap:10px; margin-bottom:30px; } .card .blab { font-size:40px; }
+      .card .btrack { height:52px; } .card .bval { font-size:44px; }
+      .card .dense .ctl { font-size:52px; } .card .dense .cit { font-size:32px; margin-bottom:6px; }
+      .card .dense .chd { font-size:36px; margin-bottom:6px; } .card .dense .ccol { padding:14px 22px; }
+      .card .dense .crow { font-size:38px; padding:10px 22px; margin-bottom:12px; } .card .dense .twhat { font-size:40px; }
       #topshade { position:absolute; left:0; top:0; width:1080px; height:720px; z-index:40; pointer-events:none;
                   background:linear-gradient(to bottom, rgba(5,8,20,.72) 0%, rgba(5,8,20,.45) 45%, rgba(5,8,20,0) 100%); }
       #botshade { position:absolute; left:0; bottom:0; width:1080px; height:860px; z-index:40; pointer-events:none;
@@ -509,6 +673,16 @@ LANDSCAPE_CSS = """
       .card .ctl { font-size:76px; } .card .crow { font-size:52px; } .card .cchk, .card .cnum { width:68px; height:68px; font-size:38px; }
       .card .chd { font-size:54px; } .card .cit { font-size:48px; }
       .card .cval { font-size:220px; } .card .clab { font-size:58px; max-width:1300px; } .card .csrc { font-size:30px; }
+      .card .cpanel.center { left:120px; width:1680px; top:90px; height:660px; }
+      .card .kln { font-size:104px; } .card .qmark { font-size:220px; height:130px; } .card .qtx { font-size:68px; max-width:1400px; }
+      .card .qby { font-size:42px; } .card .qbig { font-size:300px; } .card .mques .qtx { font-size:76px; }
+      .card .kword { font-size:150px; } .card .kline { width:220px; } .card .ksub { font-size:56px; max-width:1300px; }
+      .card .micons { gap:36px; flex-wrap:nowrap; } .card .ico { width:340px; padding:34px 20px; } .card .ie { font-size:140px; }
+      .card .il { font-size:46px; margin-top:18px; }
+      .card .tbar { left:25px; width:10px; } .card .tit { padding-left:90px; margin-bottom:34px; gap:36px; }
+      .card .tdot { left:12px; top:16px; width:36px; height:36px; } .card .twhen { font-size:50px; min-width:260px; } .card .twhat { font-size:54px; }
+      .card .brow { grid-template-columns:360px 1fr 260px; gap:28px; margin-bottom:34px; } .card .blab { font-size:48px; }
+      .card .btrack { height:64px; } .card .bval { font-size:52px; }
       #topshade { position:absolute; left:0; top:0; width:1920px; height:340px; z-index:40; pointer-events:none;
                   background:linear-gradient(to bottom, rgba(5,8,20,.55) 0%, rgba(5,8,20,0) 100%); }
       #botshade { position:absolute; left:0; bottom:0; width:1920px; height:430px; z-index:40; pointer-events:none;

@@ -305,6 +305,22 @@ credit, nên clip dùng lại là tiết kiệm thật.
 - **Chống rập khuôn**: mỗi mục tối đa 3 video, nghỉ 14 ngày giữa hai lần dùng, mỗi video dùng lại tối đa 35% số cảnh, chỉ
   trong cùng kênh, cùng chiều khung hình. Tắt ở tab Chủ đề chính hoặc `pipeline.py --no-library`.
 
+## Khi Flow hết lượt hoặc cần đăng nhập: chờ hình và đồ họa chuyển động
+Claude còn hạn mức nhưng Flow không tạo được ảnh (hết lượt trong ngày, cần đăng nhập lại, CAPTCHA):
+- **Chờ hình** (mặc định): video làm đủ phần chỉ cần Claude (kịch bản, biên tập, giọng đọc, bộ kiếm tiền, SEO, nguồn)
+  rồi dừng ở trạng thái **⏸ chờ hình** (Thư viện, tab Duyệt, lịch nội dung). Lần chạy hàng đợi sau, nếu Flow dùng được,
+  các video chờ hình được làm tiếp trước từ bước Ảnh/clip Flow (khung đăng sớm nhất trước, tính vào `--max`).
+- **Không chờ nữa** khi còn dưới 48 giờ tới khung đăng đã định hoặc đã chờ quá 3 ngày: dựng luôn, cảnh thiếu hình dùng
+  đồ họa chuyển động. Muốn làm ngay: chọn video trong Thư viện, bấm **Làm ngay bằng đồ họa** (lần này không gọi Flow).
+  Không bao giờ chờ: thêm `--flow-limit motion` (sau dấu `--` của hàng đợi).
+- **Đồ họa chuyển động** (`motion.py`): cảnh không có ảnh/clip (Flow lỗi, `--no-flow`, chờ quá hạn) không còn là hình tròn
+  mặc định. Một lần gọi Claude cho cả video chọn mẫu cho từng cảnh và điền nội dung từ đúng lời đọc: chữ động (kinetic),
+  biểu tượng emoji, trích dẫn, câu hỏi, dòng thời gian, biểu đồ cột, từ khóa lớn, và các thẻ có sẵn (danh sách, các bước,
+  nên/tránh, con số). Mọi chữ số trong mẫu phải có trong lời đọc (biểu đồ cột chỉ dùng khi lời đọc nêu số), sai thì bỏ
+  mẫu. Các ý hiện đúng lúc lời đọc nhắc tới; 4 kiểu nền xoay vòng. Lưu ở `script.json` (`scenes[i].mg`); sau này cảnh có
+  ảnh/clip thì ảnh/clip được ưu tiên. Tắt: `--no-motion`. Chọn lại mẫu: `python -c "import motion,storage;
+  motion.clear(storage.JOBS/'<slug>')"` rồi chạy lại từ **Dựng**.
+
 ## Tiến độ bật kiếm tiền (`growth.py`, tab Kiếm tiền)
 
 Kênh đang chọn còn cách điều kiện YouTube Partner Program bao xa: thanh tiến độ người đăng ký, giờ xem video dài 365 ngày,
@@ -375,7 +391,10 @@ lưu dữ liệu**: nhập đường dẫn (vd `F:\VidAT-data`), tích **Chuyể
 - Cấu hình chủ đề, đăng nhập Flow/YouTube, token, lịch, sao lưu vẫn nằm trong `lab\` (cấu hình ở `lab\storage.json`).
 - Ổ ngoài chưa cắm hoặc đổi ký tự ổ: tạo video, hàng đợi qua đêm và dọn dự án **dừng và báo**, giao diện hiện cảnh báo;
   tool không ghi sang chỗ khác để dữ liệu không bị chia đôi. Nên cố định ký tự ổ (Disk Management → Change Drive Letter).
-- Nên dùng ổ NTFS hoặc exFAT. Docker Desktop đọc ghi được mọi ổ của Windows (đã thử render trên ổ khác với ổ dự án).
+- Nên dùng ổ NTFS hoặc exFAT. Docker Desktop đọc ghi được mọi ổ của Windows, **nhưng** ổ USB cắm sau khi Docker Desktop
+  đã chạy thì Docker chỉ thấy thư mục rỗng (render báo "No index.html file found"). Bước render tự kiểm tra: nếu Docker
+  không thấy thư mục dữ liệu thì dựng tạm trong `lab\.render-stage\` rồi chép video về (xóa bản tạm ngay sau đó). Muốn
+  render thẳng trên ổ ngoài: khởi động lại Docker Desktop sau khi cắm ổ.
 ```powershell
 .\venv\Scripts\python.exe storage.py show
 .\venv\Scripts\python.exe storage.py set "F:\VidAT-data" --move

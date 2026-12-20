@@ -63,8 +63,18 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
   30/24 giờ, tự đăng nháp sau duyệt (`facebook.json` `auto`). `after_approve` giờ chạy cả khi kênh chưa nối YouTube.
 - Gợi ý tiếp: carousel chọn ảnh theo đúng ý từng trang; thử với website MCP thật, kênh YouTube thật, Page Facebook thật.
 
+### Khi Flow hết lượt (người dùng duyệt 20/12/2026: hướng 1 + 2): ĐÃ XONG
+- Chờ hình: `pipeline.py` (`_try_defer`, `media_urgent`, `job.json` `waiting_media`, `--flow-limit wait|motion`,
+  `--defer-media`), Flow lỗi thì làm kit/seo/sources rồi dừng "CHỜ HÌNH"; `batch.py` làm tiếp video chờ hình trước
+  (`waiting_jobs`), hàng đợi giờ thêm `--defer-media` thay `--no-flow` (`no_flow` được lưu vào opts của job, đừng dùng
+  nó cho việc tạm thời). Sát giờ đăng < 48 giờ hoặc chờ > 3 ngày thì dựng bằng đồ họa. Nút Thư viện "Làm ngay bằng đồ họa".
+- Đồ họa chuyển động: `motion.py` (Claude chọn mẫu, `scenes[i].mg`, chống bịa số), `compose.py` (`card_html`/`card_js`
+  thêm kinetic, icons, quote, question, timeline, bars, keyword; `clean_card` chuyển từ pipeline sang compose).
+- Render: Docker không thấy ổ USB cắm sau khi Docker Desktop chạy -> `docker_sees` + dựng tạm `lab/.render-stage/`.
+
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
-Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video (xem STRATEGY.md).
+Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video; cảnh quay thật của
+người dùng vào thư viện kênh (hướng 3 khi Flow hết lượt) (xem STRATEGY.md).
 Không làm "thu chi", "theo dõi tin", bộ hồ sơ tài trợ/ebook.
 
 ### Chưa kiểm chứng được

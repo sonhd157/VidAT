@@ -89,7 +89,8 @@ def list_jobs(cat: str | None = None, only_cat: bool = True) -> list[tuple[str, 
         if only_cat and c != cat:
             continue
         t = T.get(c)
-        out.append((d.name + (f"   [{t['name']}]" if t else "   [chưa gắn chủ đề]"), d.name))
+        wait = "  ⏸ chờ hình" if R.state(d) == "chờ hình" else ""
+        out.append((d.name + (f"   [{t['name']}]" if t else "   [chưa gắn chủ đề]") + wait, d.name))
     return out
 
 
@@ -127,7 +128,13 @@ def job_view(slug: str | None):
     if meta.get("affiliate_ideas"):
         note += "\n\n**Gợi ý gắn affiliate (tự chọn sản phẩm, công khai link):** " + "; ".join(meta["affiliate_ideas"])
     if not video.exists():
-        note = "Chưa có video (job chưa chạy xong). " + note
+        w = json.loads((job / "job.json").read_text(encoding="utf-8")).get("waiting_media") if (job / "job.json").exists() else None
+        if w:
+            note = (f"**⏸ Chờ hình Flow** từ {w.get('since', '')[:16].replace('T', ' ')} ({w.get('msg', '')[:140]}). "
+                    "Đã làm phần chỉ cần Claude; hàng đợi lần sau làm tiếp khi Flow dùng được. Không muốn chờ: bấm "
+                    "**Làm ngay bằng đồ họa**.\n\n" + note)
+        else:
+            note = "Chưa có video (job chưa chạy xong). " + note
     return (str(video) if video.exists() else None, meta.get("title", ""), meta.get("description", ""),
             " ".join(meta.get("hashtags", [])), note)
 
@@ -643,6 +650,15 @@ def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tt
     stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
     cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
            *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on)]
+    yield from run_pipeline(cmd, slug)
+
+
+def make_now_motion(slug):
+    """Video chờ hình: dựng ngay, cảnh thiếu ảnh/clip dùng đồ họa chuyển động (không gọi Flow lần này)."""
+    if not slug:
+        yield ("Chọn một video trong danh sách.", "", *job_view(None))
+        return
+    cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", "media", "--defer-media", "--flow-limit", "motion"]
     yield from run_pipeline(cmd, slug)
 
 
@@ -1853,6 +1869,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     with gr.Row():
                         from_stage = gr.Dropdown(list(STAGE_VI.values()), value="Dựng", label="Chạy lại từ bước")
                         redo = gr.Button("Chạy lại", variant="secondary")
+                        now_mg = gr.Button("Làm ngay bằng đồ họa", variant="secondary")
                     gr.Markdown("*Đổi giọng → chạy lại từ **Giọng đọc**. Đổi logo → chạy lại từ **Dựng** (không tốn credit). Muốn tạo lại ảnh một cảnh: xóa "
                                 "`jobs/<tên>/img/scene-N.jpg` rồi chạy lại từ **Ảnh/clip Flow**.*")
             with gr.Accordion("Sản phẩm phụ (video đã duyệt): bài viết web, carousel, podcast, gói đăng TikTok/Reels/Zalo", open=False):
@@ -1878,6 +1895,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             bp_go.click(bp_make, jobs, [bp_gal, bp_md], concurrency_id="pipeline")
             bp_web.click(web_post, jobs, bp_md, concurrency_id="youtube")
             bp_fbb.click(bp_fb, jobs, bp_md, concurrency_id="youtube")
+            now_mg.click(make_now_motion, jobs, [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
+                         concurrency_id="pipeline")
             redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
 
@@ -2259,7 +2278,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             check_btn.click(flow_check, None, flow_msg, concurrency_id="pipeline")
 
             gr.Markdown("### Vận hành\nHàng đợi tự kiểm tra những mục này trước khi chạy (tự mở Docker Desktop nếu chưa chạy; "
-                        "Flow chưa đăng nhập thì video dùng hình vẽ thay vì hỏng cả lô).")
+                        "Flow chưa đăng nhập thì video làm trước phần kịch bản rồi chờ hình, sát giờ đăng thì dựng bằng đồ họa).")
             with gr.Row():
                 env_flow = gr.Checkbox(value=False, label="Kiểm tra cả đăng nhập Flow (mở Chrome ẩn, ~30 giây)")
                 env_fix = gr.Checkbox(value=True, label="Tự mở Docker Desktop nếu chưa chạy")

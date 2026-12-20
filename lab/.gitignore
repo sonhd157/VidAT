@@ -22,3 +22,4 @@ backups/
 storage.json
 tools/mock_site_data/
 library/
+.render-stage/
