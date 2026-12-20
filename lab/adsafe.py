@@ -30,10 +30,7 @@ POLICY = """Các nhóm nội dung YouTube giới hạn hoặc tắt quảng cáo
   kiện để câu view -> không quảng cáo. Nói về dịch bệnh không nhằm gây sợ hãi thì ổn.
 - Nội dung gây thù ghét, miệt thị, kích động, hạ thấp người khác (kể cả trong mâu thuẫn gia đình) -> giới hạn/không.
 - Thuốc lá, chất kích thích, thuốc không kê đơn được quảng bá -> không phù hợp.
-- Bối cảnh giáo dục/tài liệu (thông tin đúng, không cố ý gây hiểu lầm) thường giúp nội dung được xếp mức dễ hơn.
-Với kênh sức khỏe người cao tuổi, rủi ro hay gặp: hứa "chữa khỏi", "thần dược", "bác sĩ giấu"; giật tít gây sợ hãi
-("chết", "nguy hiểm khôn lường", "đột quỵ bất cứ lúc nào"); mô tả chấn thương/bệnh đồ họa; thumbnail người đau đớn;
-từ ngữ tình dục trong chủ đề sức khỏe tuổi già; nói xấu, miệt thị một bên trong mâu thuẫn mẹ chồng nàng dâu."""
+- Bối cảnh giáo dục/tài liệu (thông tin đúng, không cố ý gây hiểu lầm) thường giúp nội dung được xếp mức dễ hơn."""
 
 PROMPT = """Bạn là chuyên viên kiểm tra độ thân thiện quảng cáo YouTube (advertiser-friendly) cho kênh "{channel}".
 {policy}
@@ -54,8 +51,8 @@ Tìm MỌI chỗ có thể khiến video bị giới hạn hoặc tắt quảng 
 - category: nhóm chính sách; risk: vừa | cao (cao = nhiều khả năng bị giới hạn/tắt quảng cáo)
 - replacement: đoạn chữ thay thế cho đúng chỗ quote, cùng ngôn ngữ, giữ ý thông tin và từ khóa, bỏ yếu tố rủi ro
   (lời đọc thay thế phải dài xấp xỉ quote); fix: giải thích ngắn bằng tiếng Việt
-Không bắt lỗi vụn vặt: chỉ nêu khi có căn cứ trong chính sách trên. Lời khuyên y khoa chính thống, giọng bình tĩnh, có
-nhắc hỏi bác sĩ thì KHÔNG phải vấn đề.
+Không bắt lỗi vụn vặt: chỉ nêu khi có căn cứ trong chính sách trên. Thông tin đúng nguồn chính thống, giọng bình tĩnh, có câu nhắc
+bắt buộc của nhóm nội dung thì KHÔNG phải vấn đề.
 level tổng: thấp (không có gì đáng kể) | vừa | cao.
 Nếu tiêu đề có vấn đề: thêm "new_title" = tiêu đề mới HOÀN CHỈNH (<= 90 ký tự, giữ từ khóa chính, đúng nội dung).
 Chỉ trả JSON: {{"level": "thấp|vừa|cao", "summary": "1-2 câu tiếng Việt", "new_title": "",
@@ -136,7 +133,7 @@ def check(job: Path, autofix: bool = True, scene_fix: bool = True, log=print) ->
     thumbs = [t["text"] for t in thumb_list(job)] or ([script["thumbnail_text"]] if script.get("thumbnail_text") else [])
     pinned = kit.get("pinned_comment") or meta.get("pinned_comment") or ""
     scenes = "\n".join(f"{k}. {sc['text']}" for k, sc in enumerate(script.get("scenes", []), 1))[:12000]
-    res = ask_claude(PROMPT.format(channel=cat.get("channel") or cat.get("name") or "", policy=POLICY,
+    res = ask_claude(PROMPT.format(channel=cat.get("channel") or cat.get("name") or "", policy=POLICY + __import__("groups").block(cat, "ads"),
                                    lang_name=i18n.LANG_NAME.get(lang, lang), title=meta.get("title", ""),
                                    thumbs=" | ".join(f"{k}) {t}" for k, t in enumerate(thumbs, 1)) or "(không có)",
                                    desc=(meta.get("description") or "")[:1800], tags=", ".join(meta.get("tags", []))[:600],

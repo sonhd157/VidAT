@@ -30,10 +30,11 @@ Bình luận chưa trả lời (id: nội dung):
 
 Với MỖI bình luận, trả "action":
 - "reply": soạn trả lời 1-3 câu, cảm ơn cụ thể theo nội dung (không văn mẫu lặp lại), trả lời câu hỏi bằng thông tin chung
-  đúng khuyến cáo chính thống; câu hỏi về bệnh/thuốc/triệu chứng của riêng họ -> không chẩn đoán, không khuyên thuốc,
-  khuyên hỏi bác sĩ một cách ân cần. Không hứa hẹn, không quảng cáo, không chèn link.
+  đúng nguồn chính thống; câu hỏi về trường hợp riêng cần chuyên gia (bệnh, đầu tư, pháp lý...) -> không tư vấn cá nhân,
+  khuyên hỏi người có chuyên môn một cách ân cần. Không hứa hẹn, không quảng cáo, không chèn link.
 - "skip": spam, quảng cáo, xúc phạm, hoặc không cần trả lời (chỉ emoji). Ghi lý do ngắn.
-- "flag": cần chủ kênh tự xem (khiếu nại, thông tin sai cần đính chính, tình huống khẩn cấp sức khỏe -> nhắc gọi 115).
+- "flag": cần chủ kênh tự xem (khiếu nại, thông tin sai cần đính chính, tình huống khẩn cấp -> nhắc gọi số cấp cứu).
+{rules}
 Đánh dấu "question": true nếu bình luận là câu hỏi/nhu cầu có thể làm video riêng.
 Chỉ trả JSON: {{"items": [{{"id": "...", "action": "reply|skip|flag", "reply": "...", "reason": "...", "question": false}}]}}"""
 
@@ -113,6 +114,7 @@ def draft(tid: str) -> int:
         for k in range(0, len(items), 25):
             chunk = items[k:k + 25]
             res = ask_claude(DRAFT_PROMPT.format(channel=cat["name"], audience=(cat.get("desc") or "")[:200], title=title,
+                                                 rules=__import__("groups").block(cat, "comments"),
                                                  comments="\n".join(f"{i}: {v['text'][:500]}" for i, v in chunk)), timeout=400)
             for it in res.get("items", []):
                 th = data["threads"].get(str(it.get("id")))

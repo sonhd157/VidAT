@@ -24,15 +24,15 @@ import topics as T  # noqa: E402
 from storage import JOBS  # noqa: E402
 
 PROMPT = """Bạn là biên tập viên YouTube song ngữ. Chuyển thể video tiếng Việt dưới đây thành bản TIẾNG ANH cho khán giả nói
-tiếng Anh (chủ yếu Mỹ/Anh/Canada/Úc: người lớn tuổi và con cháu chăm sóc ông bà). Kênh tiếng Anh: "{channel}" ({desc}).
+tiếng Anh (chủ yếu Mỹ/Anh/Canada/Úc; khán giả: {aud}). Kênh tiếng Anh: "{channel}" ({desc}).
 
-ĐÂY LÀ CHUYỂN THỂ, không dịch từng chữ: câu ngắn, tự nhiên như người bản xứ nói to, ấm áp, tôn trọng người lớn tuổi.
-GIỮ NGUYÊN: số cảnh, thứ tự cảnh, ý chính và MỌI khẳng định sức khỏe đã được kiểm chứng (không thêm khẳng định y khoa mới,
+ĐÂY LÀ CHUYỂN THỂ, không dịch từng chữ: câu ngắn, tự nhiên như người bản xứ nói to, đúng giọng điệu kênh.
+GIỮ NGUYÊN: số cảnh, thứ tự cảnh, ý chính và MỌI khẳng định đã được kiểm chứng (không thêm khẳng định mới,
 không bỏ lời khuyên an toàn). ĐỘ DÀI: mỗi cảnh có "target_words" = số từ tiếng Anh để đọc vừa đúng thời lượng bản gốc
 (tiếng Anh đọc ít từ hơn tiếng Việt cho cùng thời gian); viết trong khoảng target_words ±15%, gọn ý, bỏ chữ thừa chứ không
 bỏ ý an toàn. Lời phải KHỚP hình minh họa đã có (mô tả hình ở "image").
-ĐỔI cho hợp khán giả quốc tế: số cấp cứu 115 -> "call your local emergency number (911 in the US)"; bỏ tham chiếu chỉ có ở
-Việt Nam (tên bệnh viện, quy định, thương hiệu); món ăn Việt trong hình thì gọi tên chung dễ hiểu (vd "a bowl of warm
+ĐỔI cho hợp khán giả quốc tế: số cấp cứu/đường dây Việt Nam -> số tương ứng địa phương (vd "911 in the US"); bỏ tham
+chiếu chỉ có ở Việt Nam (tên cơ sở, quy định, thương hiệu, tiền tệ có thể quy đổi); món ăn Việt trong hình thì gọi tên chung dễ hiểu (vd "a bowl of warm
 rice porridge") hoặc giải thích ngắn; đơn vị theo thói quen Mỹ khi tự nhiên (giữ số liệu gốc, có thể thêm quy đổi).
 "highlight" là các từ có trong "text" mới. "big" ≤ 6 từ. "chapter" (nếu có) dịch ngắn gọn. "card" (nếu có) dịch mọi chữ,
 giữ nguyên cấu trúc và số mục. Không giật tít, không hù dọa.
@@ -77,7 +77,9 @@ def adapt(script: dict, cat: dict, targets: list[int] | None = None) -> dict:
     import analyzer
 
     res = analyzer.ask_claude(PROMPT.format(channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or "")[:400],
-                                            script=json.dumps(_slim(script, targets), ensure_ascii=False, indent=1)),
+                                            aud=__import__("groups").audience(cat),
+                                            script=json.dumps(_slim(script, targets), ensure_ascii=False, indent=1))
+                              + __import__("groups").block(cat, "localize", "en"),
                               timeout=1200)
     scenes = res.get("scenes") or []
     if len(scenes) != len(script["scenes"]):
@@ -107,7 +109,7 @@ def adapt(script: dict, cat: dict, targets: list[int] | None = None) -> dict:
 
 
 TIGHTEN = """Rút gọn lời đọc tiếng Anh của các cảnh video dưới đây cho vừa thời lượng (mỗi cảnh viết ĐÚNG khoảng
-"target_words" từ, ±10%). Giữ nguyên ý chính, mọi lời khuyên an toàn và lời nhắc hỏi bác sĩ; bỏ chữ thừa, gộp câu, nói
+"target_words" từ, ±10%). Giữ nguyên ý chính, mọi lời khuyên an toàn và câu nhắc bắt buộc của nhóm nội dung; bỏ chữ thừa, gộp câu, nói
 gọn tự nhiên như người bản xứ. "highlight" là 1-3 từ có trong text mới. Không thêm khẳng định mới.
 {scenes}
 Chỉ trả JSON: {{"scenes": [{{"scene": 1, "text": "...", "highlight": ["..."]}}]}}"""
@@ -166,7 +168,7 @@ def localize(slug: str, category: str, force: bool = False, final: bool = False,
         (job / "localize.md").write_text(
             "# Bản tiếng Anh\n\n" + f"Chuyển thể từ `{slug}` (\"{script['title']}\").\n\n"
             + "".join(f"- {n}\n" for n in notes) + "\n"
-            + "- [ ] Đã nghe/đọc bản tiếng Anh: tự nhiên, đúng nghĩa bản gốc, không thêm khẳng định sức khỏe mới\n",
+            + "- [ ] Đã nghe/đọc bản tiếng Anh: tự nhiên, đúng nghĩa bản gốc, không thêm khẳng định mới\n",
             encoding="utf-8")
         log(f"  \"{data['title']}\" ({len(notes)} chỗ đổi cho khán giả quốc tế)")
     for d in ("img", "flow"):  # dùng lại hình/clip Flow của bản gốc: không tốn thêm credit

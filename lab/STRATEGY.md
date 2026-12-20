@@ -74,6 +74,14 @@ Thêm tiếp ngày 20/12: dọn dự án theo mốc 8 ngày sau đăng, render 4
 từng kênh làm ảnh tham chiếu trong Flow.
 Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok (12), ảnh tham chiếu cho clip video (hiện chỉ ảnh).
 
+**Để làm sau (bạn đã chọn hoãn, 20/12/2026):**
+- **Duyệt trên điện thoại qua Telegram:** bot Telegram riêng của bạn gửi bản xem nhanh 480p + tiêu đề, thumbnail, điểm SEO,
+  checklist; bấm Duyệt (xếp lịch đăng) hoặc Sửa + ghi chú (tool tự sửa rồi gửi lại). Tool tự hỏi Telegram định kỳ, không
+  mở cổng; chỉ nhận lệnh từ tài khoản của bạn. Video đi qua máy chủ Telegram: bạn chọn bật hay không.
+- **Người dẫn chuyện cố định:** nhân vật hư cấu (vd "bác sĩ An", có nhãn AI) dựng từ ảnh chuẩn của bộ nhân vật, xuất hiện
+  đầu/cuối video bằng clip Flow có lời thoại. Tốn 10-24 credit mỗi clip 8 giây; cần thử 1-2 clip xem tiếng Việt khớp môi
+  thế nào trước. Không để nhân vật trông như bác sĩ thật hay đưa lời khuyên với tư cách chuyên gia.
+
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"
 1. **Hàng đợi sản xuất ban đêm**: chọn 5-10 ý tưởng từ báo cáo ngách, tool chạy lần lượt qua đêm (Flow và render là
    phần lâu nhất). Sáng ra người duyệt chỉ xem `review.md` và video. Cần thêm `queue.py` và tab "Lịch sản xuất".

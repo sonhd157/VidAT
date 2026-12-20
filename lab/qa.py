@@ -25,8 +25,8 @@ ghép ngang: đầu - giữa - cuối clip), so với lời đọc của cảnh 
 
 Tiêu chí:
 - "major" (lỗi nặng) CHỈ khi: người xem bình thường nhận ra ngay ở tốc độ xem thường (tay/ngón dị dạng rõ, mặt méo, người
-  thừa/thiếu chi, chữ lạ to dễ thấy), HOẶC hình không khớp/ngược nghĩa lời đọc, HOẶC hành động/đồ vật không an toàn cho
-  người cao tuổi hay sai về y khoa, HOẶC có logo/thương hiệu/chữ ký lạ (KHÔNG tính dấu ✦ hay chữ "Veo" nhỏ ở góc dưới phải: tool tự che/cắt).
+  thừa/thiếu chi, chữ lạ to dễ thấy), HOẶC hình không khớp/ngược nghĩa lời đọc, HOẶC hành động/đồ vật không an toàn hay
+  sai về chuyên môn theo quy tắc của kênh bên dưới, HOẶC có logo/thương hiệu/chữ ký lạ (KHÔNG tính dấu ✦ hay chữ "Veo" nhỏ ở góc dưới phải: tool tự che/cắt).
 - Cảnh có ghi "nhân vật chuẩn": đọc thêm file ảnh chuẩn đó; nhân vật trong hình KHÁC rõ ảnh chuẩn (tuổi, kiểu/màu tóc,
   kính, trang phục, nét mặt) -> "major" và ghi rõ khác ở đâu; fix_prompt mô tả lại đúng ngoại hình chuẩn.
 - "minor": lỗi chỉ thấy khi soi kỹ. "ok": không có gì đáng kể.
@@ -36,7 +36,7 @@ Tiêu chí:
 Chỉ trả JSON:
 {{"results": [{{"scene": n, "kind": "image|clip", "verdict": "ok|minor|major", "problems": ["tiếng Việt, ngắn"],
   "fix_prompt": "(chỉ khi ảnh major)"}}]}}
-"""
+{rules}"""
 
 
 def _key(p: Path) -> str:
@@ -90,7 +90,7 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
     long = script.get("format") == "long"
     secs = "8-12" if long else "4-6"
     chan = category["name"] if category else "của tôi"
-    audience = (category or {}).get("desc") or "người xem phổ thông"
+    audience = __import__("groups").audience(category) + ". " + ((category or {}).get("desc") or "")
 
     import cast as C
 
@@ -115,7 +115,8 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
                              + (f" | nhân vật chuẩn: {', '.join(refs)}" if refs else ""))
             if not lines:
                 continue
-            prompt = PROMPT.format(channel=chan, audience=audience[:300], secs=secs, items="\n".join(lines))
+            prompt = PROMPT.format(channel=chan, audience=audience[:300], secs=secs, items="\n".join(lines),
+                                   rules=__import__("groups").block(category, "qa"))
             res = None
             for attempt in (1, 2):
                 __import__('usage').note(claude_calls=1)

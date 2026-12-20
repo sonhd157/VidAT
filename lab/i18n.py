@@ -18,10 +18,9 @@ S = {
     "next_ep": {"vi": " Tập sau: \"{t}\"", "en": " Next episode: \"{t}\""},
     "full_video": {"vi": "▶ Xem video đầy đủ: {title} {url}", "en": "▶ Watch the full video: {title} {url}"},
     "products": {"vi": "🛒 Sản phẩm nhắc trong video:", "en": "🛒 Products mentioned in this video:"},
-    "disclosure": {"vi": "Link tiếp thị liên kết: kênh có thể nhận hoa hồng nhỏ nếu bạn mua qua link, giá không đổi với bạn. "
-                         "Chỉ là gợi ý tham khảo, không thay lời khuyên của bác sĩ.",
+    "disclosure": {"vi": "Link tiếp thị liên kết: kênh có thể nhận hoa hồng nhỏ nếu bạn mua qua link, giá không đổi với bạn.",
                    "en": "Affiliate links: the channel may earn a small commission if you buy through them, at no extra cost "
-                         "to you. Suggestions only, not a substitute for advice from your doctor."},
+                         "to you."},
     "handout_footer": {"vi": "Tài liệu tham khảo miễn phí từ kênh {ch}. Nội dung có AI hỗ trợ biên soạn và đã được biên tập.",
                        "en": "Free handout from {ch}. Drafted with AI assistance and edited."},
     "ai_label": {"vi": "Hình ảnh minh họa tạo bằng AI", "en": "AI-generated visuals"},

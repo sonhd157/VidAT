@@ -102,14 +102,12 @@ Cấu trúc:
 1. Mở đầu (≤ 25 giây): nêu đúng vấn đề/thắc mắc thật của người xem và hứa hẹn giá trị cụ thể. Không giật tít, không hù dọa.
 2. 3-6 phần nội dung. Mỗi phần trả lời một câu hỏi rõ ràng, có ví dụ đời thường, cách làm được ngay.
 3. Tóm tắt 3-5 ý chính dễ nhớ.
-4. Kết ấm áp; mời người xem chia sẻ kinh nghiệm gia đình ở bình luận (không van xin like/đăng ký).
+4. Kết gọn, đúng giọng kênh; mời người xem chia sẻ ý kiến/kinh nghiệm ở bình luận (không van xin like/đăng ký).
 
 Quy tắc:
-- Chỉ nêu điều phù hợp khuyến cáo chính thống (WHO, Bộ Y tế, hội chuyên khoa). Không bịa số liệu, tên người, nghiên cứu,
-  trích dẫn. Không chắc thì nói định tính. Không chẩn đoán, không kê thuốc/liều, không quảng cáo sản phẩm. Nhắc hỏi bác sĩ
-  khi phù hợp, tự nhiên, không lặp lại máy móc. Không xưng là bác sĩ/chuyên gia.
-- Câu ngắn, rõ, dễ nghe với người lớn tuổi; xưng hô tôn trọng, ấm áp. Mỗi video phải có góc nhìn và ví dụ riêng,
-  không văn mẫu.
+- Không bịa số liệu, tên người, nghiên cứu, trích dẫn. Không chắc thì nói định tính. Không xưng là chuyên gia.
+  Quy tắc riêng theo nhóm nội dung của kênh ở cuối đề bài là BẮT BUỘC.
+- Câu rõ, dễ nghe khi đọc to, đúng giọng điệu kênh. Mỗi video phải có góc nhìn và ví dụ riêng, không văn mẫu.
 - Cảnh đầu tiên của mỗi phần có "chapter" (tên phần ≤ 6 từ); cảnh 1 có "chapter": "Mở đầu"; cảnh đầu phần tóm tắt có
   "chapter": "Tóm tắt". Các cảnh khác không có "chapter".
 - "big": cụm chữ ngắn hiện trên màn hình (≤ 6 từ) khi cảnh có ý chính đáng nhớ, còn lại "".
@@ -123,10 +121,10 @@ Quy tắc:
   Dùng "card" cho khoảng 10-15% số cảnh (tóm tắt, danh sách việc cần làm, so sánh, số liệu), KHÔNG dùng cho cảnh có
   "chapter" và không hai cảnh "card" liền nhau.
 - Ngoài cùng: "title" (≤ 70 ký tự, rõ lợi ích, không giật tít), "description" (3-5 câu), "hashtags" (3-5),
-  "thumbnail_text" (≤ 5 từ), "thumbnail_prompt" (tiếng Anh, ảnh 16:9 ấm áp, nhân vật chính ở NỬA PHẢI, nửa trái trống
+  "thumbnail_text" (≤ 5 từ), "thumbnail_prompt" (tiếng Anh, ảnh 16:9 hợp phong cách kênh, nhân vật chính ở NỬA PHẢI, nửa trái trống
   để đặt chữ, không chữ trong ảnh), "style" (tiếng Anh: phong cách hình thống nhất + mô tả NGẮN các nhân vật hư cấu lặp lại:
-  tuổi, tóc, trang phục), "products" (0-3 nhóm đồ dùng hữu ích liên quan trực tiếp, có thể gắn affiliate; không thuốc,
-  không thực phẩm chức năng), "sources" (tên tổ chức/tài liệu chính thống có thật để người duyệt đối chiếu).
+  tuổi, tóc, trang phục), "products" (0-3 nhóm đồ dùng hữu ích liên quan trực tiếp, có thể gắn affiliate; theo quy tắc nhóm ở cuối đề bài),
+  "sources" (tên tổ chức/tài liệu có thật, uy tín để người duyệt đối chiếu; nội dung hư cấu thì []).
 
 Định dạng:
 {{"title": "...", "description": "...", "hashtags": ["#..."], "thumbnail_text": "...", "thumbnail_prompt": "...",
@@ -134,7 +132,7 @@ Quy tắc:
   "scenes": [{{"chapter": "...", "text": "...", "big": "...", "highlight": ["..."], {scene_fields}}}]}}"""
 
 VISUAL_IMAGE_LONG = """- Mỗi cảnh có "image_prompt" (tiếng Anh, 16:9): bối cảnh + hành động của nhân vật trong "style", thể hiện đúng ý cảnh,
-  ánh sáng tự nhiên ấm, KHÔNG chữ trong hình, không người thật, không vẽ dụng cụ y tế đáng sợ. Đa dạng góc máy
+  ánh sáng hợp phong cách kênh, KHÔNG chữ trong hình, không người thật, không hình ghê rợn/gây sợ. Đa dạng góc máy
   (toàn cảnh, trung cảnh, cận đồ vật/bàn tay) để video không đơn điệu."""
 
 VISUAL_VIDEO_LONG = """- Mỗi cảnh có "flow_prompt" (tiếng Anh): MỘT cú máy 8 giây, 16:9, điện ảnh, chậm rãi: bối cảnh, nhân vật trong "style",
@@ -263,6 +261,7 @@ def stage_script(job: Path, args) -> None:
             if lessons:
                 prompt += "\n\n" + lessons
                 log("  áp dụng bài học từ số liệu kênh (topics/<id>/insights.md)")
+        prompt += __import__("groups").block(cat, "script", args.lang)
         prompt += plan_prompt(plan_info(job), args.lang)
         log("Gọi Claude Code (subscription) viết kịch bản...")
         last = ""
@@ -347,11 +346,12 @@ def improve_hook(data: dict, cat: dict | None) -> None:
 REVIEW_PROMPT = """Bạn là biên tập viên kiêm người kiểm chứng (fact-checker) khó tính cho kênh YouTube "{channel}".
 {mine}
 Đọc kịch bản video (JSON, cảnh đánh số từ 1) và làm 4 việc:
-1) Tìm khẳng định sai/lệch so với khuyến cáo chính thống, số liệu không chắc, lời khuyên có thể gây hại, câu gây hoang mang.
+1) Tìm khẳng định sai/lệch so với nguồn chính thức của lĩnh vực, số liệu không chắc, lời khuyên có thể gây hại, câu gây hoang mang.
    Sửa cho đúng, an toàn (ưu tiên nói định tính).
 2) Giá trị: chỗ chung chung, sáo rỗng, lặp ý -> làm cụ thể, thực hành được.
-3) Văn phong: câu ngắn, rõ, ấm áp, tôn trọng; dễ nghe khi đọc to.
-4) Rủi ro chính sách YouTube (thông tin y tế sai lệch, giật tít, nội dung rập khuôn) và đạo đức.
+3) Văn phong: câu rõ, đúng giọng điệu kênh, dễ nghe khi đọc to.
+4) Rủi ro chính sách YouTube/TikTok/Facebook (thông tin sai lệch có hại, giật tít, nội dung rập khuôn, điều nhóm nội dung
+   của kênh cấm) và đạo đức.
 Giữ nguyên số cảnh, thứ tự, và độ dài mỗi cảnh xấp xỉ như cũ. Chỉ trả về MỘT đối tượng JSON:
 {{"verdict": "đạt|cần sửa", "score": 1-10, "summary": "2-3 câu",
  "issues": [{{"scene": n, "type": "sai|không chắc|rủi ro|văn phong|giá trị", "problem": "...", "fix": "..."}}],
@@ -359,7 +359,7 @@ Giữ nguyên số cảnh, thứ tự, và độ dài mỗi cảnh xấp xỉ nh
  "title": "(tùy chọn) tiêu đề tốt hơn, không giật tít",
  "checklist": ["điều người duyệt PHẢI tự kiểm trước khi đăng"],
  "sources": ["nguồn chính thống có thật nên đối chiếu"],
- "disclaimer": "1 câu miễn trừ ngắn cho mô tả video"}}
+ "disclaimer": "1 câu miễn trừ ngắn cho mô tả video nếu nhóm nội dung cần (không cần thì \"\")"}}
 Chỉ đưa vào "revised" những cảnh thật sự cần sửa.
 
 <script>
@@ -384,9 +384,10 @@ def stage_review(job: Path, args) -> None:
     prompt = REVIEW_PROMPT.format(channel=cat["name"] if cat else "của tôi", mine=mine,
                                   script=json.dumps(slim, ensure_ascii=False, indent=1))
     prompt += __import__("i18n").viewer_note(script.get("lang", "vi"))
-    prompt += ("\n\nQUẢNG CÁO: viết sao cho video thân thiện quảng cáo YouTube: không hứa chữa khỏi/thần dược, không giật "
-               "gân gây sợ hãi (chết, nguy hiểm khôn lường), không mô tả chấn thương/bệnh tật đồ họa, không từ ngữ thô hay "
-               "gợi dục, không miệt thị ai; nêu vấn đề trong cảnh nào thì sửa luôn cảnh đó.")
+    prompt += ("\n\nQUẢNG CÁO: viết sao cho video thân thiện quảng cáo: không hứa hẹn quá mức, không giật gân gây sợ hãi, "
+               "không mô tả đồ họa máu me/chấn thương, không từ ngữ thô hay gợi dục, không miệt thị ai; nêu vấn đề trong "
+               "cảnh nào thì sửa luôn cảnh đó.")
+    prompt += __import__("groups").block(cat, "review", script.get("lang", "vi"))
     prompt += ("\n\nĐỘ DÀI: cảnh nào sửa thì giữ số từ gần như cũ (±15%); muốn thêm ý an toàn thì bỏ bớt chữ thừa trong cảnh "
                "đó, không làm video dài ra.")
     rn = script.get("reviewer_note")
@@ -1330,8 +1331,11 @@ def stage_meta(job: Path, args) -> None:
         desc += "\n\n" + linked
     elif srcs:
         desc += "\n\n" + tr(lg, "refs") + "; ".join(srcs) + "."
+    must = __import__("groups").disclaimer(T.get(args.category), lg)  # câu nhắc bắt buộc của nhóm nội dung
     if rev.get("disclaimer"):
         desc += "\n\n" + rev["disclaimer"]
+    if must and must not in desc:
+        desc += "\n\n" + must
     kit = json.loads((job / "kit.json").read_text(encoding="utf-8")) if (job / "kit.json").exists() else {}
     sj = json.loads((job / "seo.json").read_text(encoding="utf-8")) if (job / "seo.json").exists() else {}
     old0 = json.loads((job / "meta.json").read_text(encoding="utf-8")) if (job / "meta.json").exists() else {}
@@ -1641,8 +1645,8 @@ def main() -> None:
         storage.require()
     except storage.StorageMissing as e:
         sys.exit(f"⛔ {e}. Cắm ổ/kiểm tra lại ở tab Cài đặt → Thư mục lưu dữ liệu.")
-    if args.format == "long" and args.rate == "+0%":
-        args.rate = "-10%"  # video dài cho người lớn tuổi: đọc chậm hơn một chút
+    if args.format == "long" and args.rate == "+0%" and __import__("groups").senior(T.get(args.category)):
+        args.rate = "-10%"  # kênh khán giả lớn tuổi: video dài đọc chậm hơn một chút
 
     if not args.slug:
         if not args.topic:

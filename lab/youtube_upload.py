@@ -121,7 +121,7 @@ def clean_tag(h: str) -> str:
     return re.sub(r"[<>#]", "", h).strip()
 
 
-def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, lang: str) -> dict:
+def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, lang: str, kids: bool = False) -> dict:
     title = re.sub(r"[<>]", "", meta.get("title", "Video")).strip()[:100]
     hs = [clean_tag(h) for h in meta.get("hashtags", []) if clean_tag(h)]
     hashtags = " ".join("#" + t.replace(" ", "") for t in hs)
@@ -134,7 +134,7 @@ def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, 
     desc = re.sub(r"[<>]", "", meta.get("description", "")).strip()
     if hashtags and hashtags not in desc:
         desc = f"{desc}\n\n{hashtags}"
-    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True,
+    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": bool(kids), "containsSyntheticMedia": True,
               "embeddable": True, "license": "youtube"}
     if publish_at:
         # YouTube chỉ hẹn giờ được khi video đang ở chế độ riêng tư
@@ -167,7 +167,7 @@ def add_to_playlist(yt, tid: str, name: str, vid: str, lang: str) -> str:
     return pid
 
 
-def upload(slug: str, privacy: str = "private", publish_at: str | None = None, category: str = "education",
+def upload(slug: str, privacy: str = "private", publish_at: str | None = None, category: str = "auto",
            dry_run: bool = False, force: bool = False) -> dict:
     job = JOBS / slug
     meta_file = job / "meta.json"
@@ -186,7 +186,11 @@ def upload(slug: str, privacy: str = "private", publish_at: str | None = None, c
         return meta["youtube"]
     lang = json.loads((job / "script.json").read_text(encoding="utf-8")).get("lang", "vi") \
         if (job / "script.json").exists() else "vi"
-    body = build_body(meta, privacy, publish_at, category, lang)
+    import groups as G
+
+    if category in (None, "", "auto"):
+        category = G.yt_category(cat)  # danh mục YouTube theo nhóm nội dung của kênh
+    body = build_body(meta, privacy, publish_at, category, lang, kids=G.made_for_kids(cat))
     if dry_run:
         print(json.dumps(body, ensure_ascii=False, indent=2))
         log(f"(thử khô) chủ đề '{cat['name']}' -> kênh {cat.get('youtube', {}).get('channel_title') or '(chưa kết nối)'}")
@@ -295,7 +299,7 @@ def main() -> None:
     up.add_argument("slug")
     up.add_argument("--privacy", choices=["private", "unlisted", "public"], default="private")
     up.add_argument("--publish-at", help="hẹn giờ công khai, ISO 8601 có múi giờ, vd 2026-12-25T19:00:00+07:00")
-    up.add_argument("--category", default="education", help="education/people/howto/entertainment/science hoặc mã số")
+    up.add_argument("--category", default="auto", help="auto = theo nhóm nội dung của kênh; hoặc education/people/howto/entertainment/science hoặc mã số")
     up.add_argument("--dry-run", action="store_true")
     up.add_argument("--force", action="store_true", help="đăng lại dù đã đăng")
     a = ap.parse_args()

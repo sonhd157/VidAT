@@ -30,7 +30,7 @@ LEAD_DAYS = 2  # sản xuất xong trước ngày đăng ít nhất 2 ngày (cò
 # Ngày cố định (dương lịch) + vài ngày âm lịch đã quy đổi chắc chắn. Không có trong bảng thì không đưa vào kế hoạch.
 FIXED = [("01-01", "Tết Dương lịch"), ("03-08", "Quốc tế Phụ nữ 8/3"), ("04-30", "Lễ 30/4"), ("05-01", "Quốc tế Lao động"),
          ("06-01", "Quốc tế Thiếu nhi"), ("06-28", "Ngày Gia đình Việt Nam"), ("07-27", "Thương binh Liệt sĩ 27/7"),
-         ("09-02", "Quốc khánh 2/9"), ("10-01", "Ngày Quốc tế Người cao tuổi"), ("10-20", "Phụ nữ Việt Nam 20/10"),
+         ("09-02", "Quốc khánh 2/9"), ("10-20", "Phụ nữ Việt Nam 20/10"),
          ("11-20", "Nhà giáo Việt Nam 20/11"), ("12-22", "Đông chí (khoảng 21-22/12)"), ("12-25", "Giáng sinh")]
 LUNAR = [("2027-02-06", "Tết Nguyên đán 2027 (mùng 1; ông Công ông Táo 23 tháng Chạp là khoảng một tuần trước)"),
          ("2027-02-20", "Rằm tháng Giêng 2027"), ("2028-01-26", "Tết Nguyên đán 2028 (mùng 1)")]
@@ -207,7 +207,7 @@ def make(tid: str, weeks: int = 4, log=print) -> dict:
         channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:600],
         today=f"{date.today():%d/%m/%Y}", weeks=weeks,
         slots="\n".join(f"{k}. {R.slot_label(s)}" for k, s in enumerate(slots, 1)),
-        season=season_context(start, end, cat.get("lang", "vi")),
+        season=season_context(start, end, cat.get("lang", "vi")) + ("\nMùa vụ/sự kiện riêng của nhóm nội dung kênh: " + __import__("groups").seasons(cat) if __import__("groups").seasons(cat) else ""),
         existing=dedupe.titles_for_prompt(tid) or "(chưa có)",
         winners=winners(tid), lessons=insights_text(tid, 1500) or "(chưa có)",
         comments=comment_ideas(tid), niche=niche_ideas(tid))

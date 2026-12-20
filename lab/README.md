@@ -403,6 +403,27 @@ Mỗi chủ đề chính có: tên, **định hướng kênh** (ngách, khán gi
 
 Dữ liệu: `topics.json`, logo ở `topics\<id>\`, token YouTube ở `.youtube\<id>.json` (giữ kín).
 
+## Nhóm nội dung và hồ sơ kênh (`groups.py`, `content_groups.json`)
+Tool không mặc định cho một mảng nào. Mỗi kênh chọn **nhóm nội dung** ở tab **Chủ đề chính → Nhóm nội dung và hồ sơ
+kênh**, mọi bước (kịch bản, biên tập, hình, kiểm tra hình, nguồn, quảng cáo, bình luận, bộ kiếm tiền, bản tiếng Anh,
+lịch mùa vụ, đăng) tự theo quy tắc của nhóm đó.
+
+- **17 nhóm** trong `content_groups.json`: chung, sức khỏe, tài chính, tin tức, pháp luật, trẻ em, giáo dục, khoa học
+  công nghệ, game, giải trí, gia đình, ẩm thực, du lịch, làm đẹp, thể thao, mẹo vặt, thú cưng. Mỗi nhóm có: danh mục
+  YouTube, có phải nội dung dành cho trẻ em không, mức kiểm chứng (chặt / cơ bản / không cần), nguồn ưu tiên, câu
+  nhắc bắt buộc trong mô tả, điều cấm, rủi ro quảng cáo, quy tắc hình, quy tắc trả lời bình luận, có được gắn
+  affiliate không, mùa vụ. Tóm tắt từ trang chính sách chính thức của YouTube/TikTok/Meta (link và ngày kiểm tra ở đầu
+  file); sửa hoặc thêm nhóm trực tiếp trong file.
+- **Khai báo kênh:** nhóm chính, nhóm phụ (tùy chọn, quy tắc gộp lại), khán giả, giọng điệu, ô **Khán giả lớn tuổi**
+  (chỉ khi tích: video dài đọc chậm hơn 10%, phụ đề cỡ lớn, tài liệu in chữ to; kênh khác phụ đề nhỏ hơn 12%).
+- **Hồ sơ kênh:** bấm **Claude soạn hồ sơ kênh** để có 5-10 quy tắc riêng (xưng hô, kiểu ví dụ, điều khán giả hay hiểu
+  sai, chủ đề cần tránh, cách kết...), sửa rồi **Lưu**. Mọi bước viết nội dung đều đọc hồ sơ này.
+- **Khi đăng YouTube:** danh mục theo nhóm (`--category auto`), nhóm Trẻ em tự khai báo "dành cho trẻ em" (YouTube
+  tắt bình luận, quảng cáo không cá nhân hóa).
+- Nhóm không gắn bán hàng (tin tức, trẻ em) thì bỏ qua link affiliate. Nhóm sáng tạo (game, giải trí) không có nguồn
+  thì bỏ qua bước kiểm chứng nguồn.
+- Kiểm tra bằng lệnh: `venv\Scripts\python.exe groups.py list`, `groups.py profile <id chủ đề>`.
+
 ## Đăng YouTube
 
 Dùng **YouTube Data API v3 chính thức** (miễn phí, OAuth). Thiết lập một lần:

@@ -275,6 +275,62 @@ def topic_save(tid, name, desc, channel, logo, lang_code="vi"):
             f"✅ Đã lưu chủ đề **{t['name']}** (id `{t['id']}`).")
 
 
+GROUP_NONE = "(không có)"
+
+
+def group_info(gid, gid2, senior):
+    import groups as G
+
+    cat = {"group": gid, "group2": None if gid2 in (None, "", GROUP_NONE) else gid2, "senior": bool(senior)}
+    gs = G.groups_of(cat)
+    yt = {"1": "Phim & hoạt hình", "15": "Thú cưng & động vật", "17": "Thể thao", "19": "Du lịch & sự kiện",
+          "20": "Trò chơi", "22": "Mọi người & blog", "24": "Giải trí", "25": "Tin tức & chính trị",
+          "26": "Hướng dẫn & phong cách", "27": "Giáo dục", "28": "Khoa học & công nghệ"}
+    cid = G.yt_category(cat)
+    ok, note = G.affiliate(cat)
+    lines = [f"**Áp dụng cho kênh:** danh mục YouTube *{yt.get(cid, cid)}* · kiểm chứng *{ {'strict': 'chặt', 'basic': 'cơ bản', 'none': 'không cần'}[G.verify(cat)] }*"
+             + (" · **⚠ DÀNH CHO TRẺ EM** (YouTube tắt bình luận, quảng cáo không cá nhân hóa)" if G.made_for_kids(cat) else ""),
+             f"- Câu nhắc bắt buộc trong mô tả: {G.disclaimer(cat) or '(không có)'}",
+             f"- Affiliate: {'được gắn' if ok else 'KHÔNG gắn bán hàng'}" + (f" ({note})" if note else "")]
+    for g in gs:
+        if g.get("forbidden"):
+            lines.append(f"- Tránh ({g['name']}): " + "; ".join(g["forbidden"]))
+    lines.append(f"\n*Tóm tắt chính sách YouTube/TikTok/Facebook kiểm tra ngày {G.catalog()['checked']}; sửa/thêm nhóm trong "
+                 "`content_groups.json`. Chính sách nền tảng có thể đổi: thỉnh thoảng tự đọc lại link gốc trong file.*")
+    return "\n".join(lines)
+
+
+def group_form(tid):
+    t = T.get(tid) or {}
+    gid = t.get("group") or "chung"
+    g2 = t.get("group2") or GROUP_NONE
+    return (gid, g2, t.get("audience", ""), bool(t.get("senior")), t.get("tone", ""), t.get("profile", ""),
+            group_info(gid, g2, t.get("senior")))
+
+
+def group_save(tid, gid, gid2, audience, senior, tone, profile):
+    if not T.get(tid):
+        return "Lưu chủ đề trước, rồi khai báo nhóm nội dung."
+    T.update_fields(tid, group=gid or "chung", group2=None if gid2 in (None, "", GROUP_NONE) else gid2,
+                    audience=(audience or "").strip() or None, senior=True if senior else None,
+                    tone=(tone or "").strip() or None, profile=(profile or "").strip() or None)
+    return "✅ Đã lưu nhóm nội dung và hồ sơ kênh. Video làm từ giờ sẽ theo quy tắc này."
+
+
+def group_profile(tid, gid, gid2, audience, senior, tone):
+    t = T.get(tid)
+    if not t:
+        return gr.update(), "Lưu chủ đề trước."
+    import groups as G
+
+    cat = dict(t, group=gid, group2=None if gid2 in (None, "", GROUP_NONE) else gid2, audience=audience, senior=senior, tone=tone)
+    try:
+        txt = G.make_profile(cat)
+    except Exception as e:  # noqa: BLE001
+        return gr.update(), f"⛔ {e}"
+    return txt, "Claude đã soạn hồ sơ: đọc, sửa nếu cần rồi bấm **Lưu nhóm và hồ sơ kênh**."
+
+
 def topic_delete(tid, sure):
     t = T.get(tid)
     if not t:
@@ -1676,7 +1732,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 with gr.Column(scale=3):
                     t_name = gr.Textbox(label="Tên chủ đề", placeholder="Ví dụ: Sức khỏe mỗi ngày")
                     t_desc = gr.Textbox(label="Định hướng kênh (ngách, khán giả, giọng điệu)", lines=3,
-                                        placeholder="Mẹo sức khỏe dễ áp dụng cho dân văn phòng 22-40 tuổi; giọng gần gũi, có căn cứ.")
+                                        placeholder="Ngách, khán giả, giọng điệu. Vd: mẹo tiết kiệm cho sinh viên; review game indie; công thức nấu ăn nhanh cho dân văn phòng...")
                     t_channel = gr.Textbox(label="Tên kênh hiển thị trong video (logo chữ nếu không có ảnh)")
                     t_lang = gr.Dropdown(LANG_CHOICES, value="vi", label="Ngôn ngữ của kênh (video, tiêu đề, mô tả)")
                 with gr.Column(scale=2):
@@ -1686,6 +1742,22 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 t_sure = gr.Checkbox(value=False, label="Tôi chắc chắn muốn xóa")
                 t_del = gr.Button("Xóa chủ đề", variant="stop")
             t_msg = gr.Markdown()
+            with gr.Accordion("Nhóm nội dung và hồ sơ kênh (quy tắc theo chính sách YouTube/TikTok/Facebook)", open=True):
+                import groups as _G
+
+                with gr.Row():
+                    g_main = gr.Dropdown(_G.choices(), value="chung", label="Nhóm nội dung chính", scale=2)
+                    g_sub = gr.Dropdown([(GROUP_NONE, GROUP_NONE), *_G.choices()], value=GROUP_NONE, label="Nhóm phụ (tùy chọn)", scale=2)
+                    g_senior = gr.Checkbox(False, label="Khán giả lớn tuổi (đọc chậm hơn, chữ to hơn)", scale=1)
+                with gr.Row():
+                    g_aud = gr.Textbox(label="Khán giả", placeholder="Vd: sinh viên 18-24 ở thành phố; game thủ PC; mẹ bỉm sữa...", scale=2)
+                    g_tone = gr.Textbox(label="Giọng điệu", placeholder="Vd: hài hước, nhanh; điềm tĩnh, chuyên môn; ấm áp...", scale=2)
+                g_profile = gr.Textbox(label="Quy tắc riêng của kênh (mỗi dòng một quy tắc, mọi bước tạo nội dung đều theo)", lines=6)
+                with gr.Row():
+                    g_make = gr.Button("Claude soạn hồ sơ kênh")
+                    g_save = gr.Button("Lưu nhóm và hồ sơ kênh", variant="primary")
+                g_msg = gr.Markdown()
+                g_info = gr.Markdown()
             with gr.Row():
                 s_days = gr.CheckboxGroup(DAY_CHOICES, value=T.DEFAULT_SCHEDULE["days"], label="Lịch đăng: ngày trong tuần", scale=3)
                 s_time = gr.Textbox(value=T.DEFAULT_SCHEDULE["time"], label="Giờ đăng (giờ VN)", scale=1)
@@ -1735,6 +1807,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 yt_chk = gr.Button("Kiểm tra kênh")
             yt_msg = gr.Markdown()
             t_sel.change(topic_form, t_sel, [t_name, t_desc, t_channel, t_logo, t_msg, t_lang])
+            _g_outs = [g_main, g_sub, g_aud, g_senior, g_tone, g_profile, g_info]
+            t_sel.change(group_form, t_sel, _g_outs)
+            for _c in (g_main, g_sub, g_senior):
+                _c.change(group_info, [g_main, g_sub, g_senior], g_info)
+            g_save.click(group_save, [t_sel, g_main, g_sub, g_aud, g_senior, g_tone, g_profile], g_msg)
+            g_make.click(group_profile, [t_sel, g_main, g_sub, g_aud, g_senior, g_tone], [g_profile, g_msg])
             t_sel.change(schedule_view, t_sel, [s_days, s_time])
             s_save.click(schedule_save, [t_sel, s_days, s_time], t_msg)
             t_sel.change(insights_view, t_sel, i_md)

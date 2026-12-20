@@ -28,7 +28,7 @@ Kịch bản hiện tại (mỗi cảnh: số, lời đọc, chữ lớn, prompt
 
 Hãy áp đúng ghi chú, sửa ÍT cảnh nhất có thể, giữ giọng văn và độ dài tương đương. Nếu ghi chú nói về hình ảnh thì sửa
 "image_prompt" (ảnh) hoặc "flow_prompt" (clip) bằng tiếng Anh, giữ nguyên phong cách và nhân vật. Không thêm khẳng định
-y khoa mới. Chỉ trả JSON:
+mới. Chỉ trả JSON:
 {{"summary": "đã sửa gì (tiếng Việt, 1-3 câu)", "title": "(chỉ khi ghi chú yêu cầu đổi tiêu đề)",
  "revised": [{{"scene": n, "text": "lời MỚI đầy đủ (nếu đổi)", "big": "(nếu đổi)", "image_prompt": "(nếu đổi)",
                "flow_prompt": "(nếu đổi)"}}]}}

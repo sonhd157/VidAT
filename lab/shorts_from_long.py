@@ -22,7 +22,7 @@ import topics as T  # noqa: E402
 
 PROMPT = """Bạn là biên tập viên YouTube. Dưới đây là kịch bản video dài "{title}" của kênh "{channel}".
 Chọn {n} ý có thể đứng một mình thành Shorts 30-45 giây hữu ích (một mẹo, một sai lầm hay gặp, một động tác), mỗi ý
-khác nhau, đúng nội dung đã kiểm chứng trong kịch bản (không thêm khẳng định y khoa mới).
+khác nhau, đúng nội dung đã kiểm chứng trong kịch bản (không thêm khẳng định mới).
 Với mỗi ý, viết "topic": một câu mô tả chủ đề Short đủ rõ để người viết kịch bản làm tiếp, kèm ý chính phải nói, và
 nhắc cuối video mời xem video đầy đủ "{title}" trên kênh.
 Chỉ trả JSON: {{"shorts":[{{"topic":"...","why":"vì sao ý này hấp dẫn"}}]}}

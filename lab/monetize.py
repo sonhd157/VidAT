@@ -17,21 +17,20 @@ import re
 import unicodedata
 from pathlib import Path
 
-DISCLOSURE = ("Link tiếp thị liên kết: kênh có thể nhận hoa hồng nhỏ nếu bạn mua qua link, giá không đổi với bạn. "
-              "Chỉ là gợi ý tham khảo, không thay lời khuyên của bác sĩ.")
+DISCLOSURE = "Link tiếp thị liên kết: kênh có thể nhận hoa hồng nhỏ nếu bạn mua qua link, giá không đổi với bạn."
 
 KIT_PROMPT = """Bạn hỗ trợ kênh YouTube "{channel}" ({desc}). Video: "{title}".
 Lời đọc (tóm tắt theo cảnh):
 {body}
 
-Viết bằng {lang_name}, đúng nội dung đã kiểm chứng ở trên (không thêm khẳng định y khoa mới), giọng ấm áp, tôn trọng:
+Viết bằng {lang_name}, đúng nội dung đã kiểm chứng ở trên (không thêm khẳng định mới), đúng giọng điệu kênh:{rules}
 1) "pinned_comment": bình luận ghim 1-2 câu: một câu hỏi mời người xem kể trải nghiệm/góp ý (không xin like/sub kiểu
    rập khuôn).
 2) "community_post": bài đăng cộng đồng 2-4 câu giới thiệu video, có 1 câu hỏi bình chọn kèm 2-4 lựa chọn ngắn
    ("poll": ["..."]).
-3) "handout": tài liệu in 1 trang cho người xem (chữ to, người lớn tuổi đọc được): "title", "intro" (1 câu),
+3) "handout": tài liệu in 1 trang cho người xem{big}: "title", "intro" (1 câu),
    "sections": [{{"heading": "...", "items": ["việc cụ thể, ngắn, tích được"]}}] (2-5 phần, tổng 8-16 mục),
-   "note" (1 câu nhắc hỏi bác sĩ khi cần).
+   "note" (1 câu: câu nhắc bắt buộc của nhóm nếu có, không thì một lời khuyên hữu ích).
 Chỉ trả JSON: {{"pinned_comment": "...", "community_post": "...", "poll": ["..."], "handout": {{...}}}}
 """
 
@@ -98,7 +97,10 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
     kf = job / "kit.json"
     kit = json.loads(kf.read_text(encoding="utf-8")) if kf.exists() else {}
     cat = cat or {}
-    kit["affiliate"] = match_affiliates(script, cat.get("affiliate_links") or [])
+    ok_aff, _ = __import__("groups").affiliate(cat)
+    kit["affiliate"] = match_affiliates(script, cat.get("affiliate_links") or []) if ok_aff else []
+    if not ok_aff and cat.get("affiliate_links"):
+        log("  nhóm nội dung của kênh không gắn bán hàng: bỏ qua link affiliate")
     if kit["affiliate"]:
         log(f"  affiliate: {len(kit['affiliate'])} link của bạn khớp nội dung")
     elif script.get("products"):
@@ -108,6 +110,8 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
         body = "\n".join(f"{k}. {sc['text'][:240]}" for k, sc in enumerate(script["scenes"], 1))[:9000]
         res = ask_claude(KIT_PROMPT.format(channel=cat.get("channel") or cat.get("name") or "của tôi",
                                            desc=(cat.get("desc") or "")[:300], title=script.get("title", ""), body=body,
+                                           rules=__import__("groups").block(cat, "kit", script.get("lang", "vi")),
+                                           big=" (chữ to, người lớn tuổi đọc được)" if __import__("groups").senior(cat) else "",
                                            lang_name=__import__("i18n").LANG_NAME.get(script.get("lang", "vi"), "tiếng Việt")),
                          timeout=900)
         kit.update({k: res.get(k) for k in ("pinned_comment", "community_post", "poll", "handout") if res.get(k)})

@@ -142,8 +142,8 @@ PROMPT = """Bạn là chiến lược gia nội dung YouTube cho thị trường
 Mục tiêu của chủ kênh: kênh bền vững, video CÓ GIÁ TRỊ THẬT cho người xem, đủ điều kiện kiếm tiền YouTube (quảng cáo,
 YouTube Shopping/affiliate Shopee, hội viên), quy trình sản xuất tự động bằng AI (kịch bản Claude, giọng đọc tổng hợp,
 hình/clip AI) và người duyệt trước khi đăng. Lưu ý chính sách: nội dung "inauthentic" (hàng loạt, rập khuôn) bị tắt
-kiếm tiền; chủ đề sức khỏe phải theo hướng dẫn của cơ quan y tế, không dùng nhân vật AI đóng vai bác sĩ; phải khai báo
-nội dung tổng hợp.
+kiếm tiền; nhân vật AI đóng vai chuyên gia (y tế, tài chính, pháp lý) đưa lời khuyên không được kiếm tiền; nhóm nhạy cảm
+(sức khỏe, tài chính, tin tức, pháp luật, trẻ em) có quy định chặt hơn; phải khai báo nội dung tổng hợp trông như thật.
 
 Chỉ trả về MỘT đối tượng JSON (không markdown):
 {{"summary": "3-4 câu kết luận",

@@ -371,7 +371,13 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         body.append(f'<div id="ailabel" class="clip" data-start="0" data-duration="{total}" data-track-index="7">{label}</div>')
     html = body + html
 
-    return (TEMPLATE.replace("__LAYOUT__", LANDSCAPE_CSS if long else PORTRAIT_CSS)
+    layout = LANDSCAPE_CSS if long else PORTRAIT_CSS
+    import groups as G
+    import topics as T
+
+    if not G.senior(T.get(getattr(args, "category", None))):  # chữ phụ đề cỡ lớn chỉ dành cho kênh khán giả lớn tuổi
+        layout = re.sub(r"(\.capin \{ font-size:)(\d+)px", lambda m: f"{m.group(1)}{round(int(m.group(2)) * 0.88)}px", layout)
+    return (TEMPLATE.replace("__LAYOUT__", layout)
             .replace("__RES__", "landscape" if long else "portrait").replace("__W__", str(W)).replace("__H__", str(H))
             .replace("__TOTAL__", f"{total}").replace("__BODY__", "\n      ".join(html))
             .replace("__JS__", "\n      ".join(js)).replace("__STYLE__", style))
@@ -496,7 +502,7 @@ PORTRAIT_CSS = """
       #ailabel { left:120px; top:294px; font-size:28px; }
 """
 
-# Video dài 16:9: phụ đề 1 dòng chữ lớn ở đáy (dễ đọc cho người lớn tuổi), thẻ chương bên trái, logo góc dưới-phải
+# Video dài 16:9: phụ đề 1 dòng chữ lớn ở đáy (kênh khán giả lớn tuổi giữ cỡ này, kênh khác nhỏ hơn 12%), thẻ chương bên trái, logo góc dưới-phải
 LANDSCAPE_CSS = """
       .bgart svg { width:1200px; height:675px; margin-top:-80px; }
       .card .cpanel { left:170px; top:120px; width:1500px; }  /* trên phụ đề (y 806) */
