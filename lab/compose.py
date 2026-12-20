@@ -157,7 +157,7 @@ def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: st
         inner = '<div class="mbars">' + "".join(
             f'<div class="brow" id="a{i}r{k}"><div class="blab">{esc(x["label"])}</div><div class="btrack">'
             f'<div class="bfill" style="width:{max(4, 100 * x["value"] / top):.1f}%"></div></div>'
-            f'<div class="bval">{fmt(x["value"])} {unit}</div></div>' for k, x in enumerate(c["items"])) + "</div>"
+            f'<div class="bval">{_money(x["value"], c.get("unit", ""), lang)}</div></div>' for k, x in enumerate(c["items"])) + "</div>"
     elif t == "columns":
         top = max(x["value"] for x in c["items"]) or 1
         inner = '<div class="mcols">' + "".join(
