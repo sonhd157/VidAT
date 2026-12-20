@@ -61,7 +61,7 @@ def inbox(cat: str | None) -> list[tuple[str, str]]:
 def checklist(job: Path) -> list[str]:
     """Các mục '- [ ] ...' trong review.md (biên tập) và qa.md (kiểm tra hình)."""
     items: list[str] = []
-    for name in ("review.md", "qa.md"):
+    for name in ("review.md", "qa.md", "sources.md", "dup.md"):
         f = job / name
         if f.exists():
             for line in f.read_text(encoding="utf-8").splitlines():
@@ -122,12 +122,32 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
     cat = T.job_category(job)
     if not cat:
         return "⛔ Video chưa gắn chủ đề chính."
-    slot = slot or (free_slots(cat, 1) or [None])[0]
     meta = meta_of(job)
+    prev = meta.get("approval") or {}
+    slot = slot or prev.get("slot") or (free_slots(cat, 1) or [None])[0]  # duyệt lại: giữ khung giờ cũ
+    busy = prev.get("finalizing")
+    if busy and (datetime.now() - datetime.fromisoformat(busy)).total_seconds() > 4 * 3600:
+        busy = None  # cờ cũ (máy tắt giữa chừng): cho render lại
     meta["approval"] = {"status": "approved", "slot": slot, "checked": list(checked or []),
                         "at": datetime.now().isoformat(timespec="seconds"),
                         "history": meta.get("approval", {}).get("history", [])}
+    if busy:
+        meta["approval"]["finalizing"] = busy
     save_meta(job, meta)
+    rj = job / "render.json"
+    if rj.exists() and json.loads(rj.read_text(encoding="utf-8")).get("mode") == "preview":
+        if busy:
+            return "⏳ Đang render bản cuối cho video này, xong sẽ tự tải lên."
+        import subprocess
+
+        meta["approval"]["finalizing"] = datetime.now().isoformat(timespec="seconds")  # đặt trước khi chạy: chống bấm 2 lần
+        save_meta(job, meta)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        subprocess.Popen([sys.executable, str(ROOT / "finalize.py"), slug], cwd=ROOT, creationflags=flags,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        mins = "vài phút" if meta.get("format") != "long" else "khoảng 30-45 phút"
+        return (f"✅ Đã duyệt, xếp lịch {slot_label(slot) if slot else '(chưa có lịch)'}. Đang render bản cuối 1080p "
+                f"({mins}), xong sẽ tự tải lên riêng tư nếu kênh đã kết nối. Theo dõi: jobs/{slug}/finalize.log")
     t = T.get(cat)
     if not (t or {}).get("youtube"):
         return (f"✅ Đã duyệt, xếp lịch {slot_label(slot) if slot else '(chưa có lịch)'}. Kênh YouTube của chủ đề chưa kết "

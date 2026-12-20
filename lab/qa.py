@@ -102,6 +102,7 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
             prompt = PROMPT.format(channel=chan, audience=audience[:300], secs=secs, items="\n".join(lines))
             res = None
             for attempt in (1, 2):
+                __import__('usage').note(claude_calls=1)
                 r = run(["claude", "-p", "--no-session-persistence", "--max-turns", str(len(lines) + 4),
                          "--tools", "Read", "--allowedTools", "Read"], cwd=prev_dir, timeout=1200, input=prompt)
                 try:

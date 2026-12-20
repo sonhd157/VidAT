@@ -45,7 +45,7 @@ STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
 FMT_CHOICES = {"Shorts 9:16 (~30-45 giây)": "short", "Video dài 16:9 (có chương, thumbnail)": "long"}
 VISUAL_CHOICES = {"Ảnh Flow + hiệu ứng (0 credit)": "image", "Chủ yếu clip Flow (tốn credit)": "video"}
 STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "qa": "Kiểm tra hình AI",
-            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO",
+            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO", "sources": "Kiểm chứng nguồn",
             "meta": "Metadata",
             "publish": "Đăng"}
 PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
@@ -152,7 +152,7 @@ def piper_voices() -> list[str]:
     return sorted(f.stem for f in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.exists() else []
 
 
-def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on) -> list[str]:
+def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False) -> list[str]:
     a = ["--lang", lang, "--scenes", str(int(scenes)), "--max-credits", str(int(max_credits)),
          "--tts", TTS_CHOICES.get(tts, "auto")]
     a += ["--style", STYLE_CHOICES.get(style, "karaoke"), "--transition", TRANS_CHOICES.get(transition, "mix")]
@@ -173,6 +173,8 @@ def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, 
               "--flow-budget", str(int(budget or 0))]
     if not review_on:
         a += ["--no-review", "--no-qa"]
+    if preview_on:
+        a.append("--preview")
     return a
 
 
@@ -316,7 +318,7 @@ def run_pipeline(cmd: list[str], slug: str):
 
 
 # ---------------------------------------------------------------- actions
-def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on):
+def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False):
     topic = (topic or "").strip()
     if not T.get(cat):
         yield ("Chọn chủ đề chính trước (tạo ở tab Chủ đề chính).", "⛔ Chưa chọn chủ đề chính", *job_view(None))
@@ -325,17 +327,17 @@ def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts,
         yield ("Nhập chủ đề video trước.", "", *job_view(None))
         return
     slug = unique_slug(topic)
-    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on)]
+    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on)]
     yield from run_pipeline(cmd, slug)
 
 
-def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on):
+def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False):
     if not slug:
         yield ("Chọn một video trong danh sách.", "", *job_view(None))
         return
     stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
     cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
-           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on)]
+           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on)]
     yield from run_pipeline(cmd, slug)
 
 
@@ -493,6 +495,26 @@ def review_open(slug, cat):
             gr.update(choices=items, value=done), gr.update(choices=[(R.slot_label(x), x) for x in slots],
                                                             value=cur or (slots[0] if slots else None)),
             "\n\n".join(info))
+
+
+def thumb_choices(slug):
+    if not slug:
+        return gr.update(choices=[], value=None)
+    job = R.JOBS / slug
+    lst = R.meta_of(job).get("thumbnails") or []
+    opts = [(f"Kiểu {k + 1}: {t['text']}", t["file"]) for k, t in enumerate(lst)]
+    cur = next((t["file"] for t in lst if (job / t["file"]).exists() and (job / "thumbnail.jpg").exists()
+                and (job / t["file"]).read_bytes() == (job / "thumbnail.jpg").read_bytes()), None)
+    return gr.update(choices=opts, value=cur, visible=bool(opts))
+
+
+def thumb_pick(slug, f):
+    """Đặt kiểu đã chọn làm thumbnail chính (tải lên kèm video); 2 kiểu còn lại thử bằng Test & Compare trong Studio."""
+    if not slug or not f:
+        return gr.update()
+    job = R.JOBS / slug
+    shutil.copy(job / f, job / "thumbnail.jpg")
+    return str(job / "thumbnail.jpg")
 
 
 def seo_view(slug):
@@ -772,6 +794,143 @@ def use_idea(idea, report):
     return idea, gr.Tabs(selected="create"), fmt_u, min_u
 
 
+# ---------------------------------------------------------------- bình luận
+CMT_COLS = ["Gửi", "Video", "Người viết", "Bình luận", "Đề xuất", "Trả lời (sửa được)", "id"]
+ACTION_VI = {"reply": "trả lời", "skip": "bỏ qua", "flag": "⚠ bạn tự xem", None: "chưa soạn"}
+
+
+def cmt_table(cat):
+    import comments as CM
+
+    if not T.get(cat):
+        return gr.update(value=[]), "⛔ Chọn chủ đề chính trước."
+    rows = CM.pending(cat)
+    data = [[r.get("action") == "reply", r["slug"], r.get("author", ""), r.get("text", "")[:400],
+             ACTION_VI.get(r.get("action"), r.get("action")) + (f" ({r['reason']})" if r.get("reason") else ""),
+             r.get("draft", ""), f"{r['slug']}|{r['id']}"] for r in rows]
+    n_flag = sum(1 for r in rows if r.get("action") == "flag")
+    msg = f"{len(rows)} bình luận chưa trả lời" + (f", **{n_flag} cần bạn tự xem**" if n_flag else "") + \
+          ". Tích cột Gửi cho trả lời muốn đăng (có thể sửa chữ trước), rồi bấm Gửi."
+    return gr.update(value=data), msg
+
+
+def cmt_fetch(cat):
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước.", gr.update()
+        return
+    out = []
+    for step in ("fetch", "draft"):
+        for line in stream([str(PY), "-u", "comments.py", step, cat]):
+            if line.startswith("__EXIT__"):
+                if line != "__EXIT__0":
+                    yield "\n".join(out[-8:]) + "\n❌ Lỗi (kênh đã kết nối chưa? Kết nối lại để cấp quyền mới).", gr.update()
+                    return
+                break
+            out.append(line)
+            yield "\n".join(out[-8:]), gr.update()
+    tbl, msg = cmt_table(cat)
+    yield "\n".join(out[-6:]) + "\n\n" + msg, tbl
+
+
+def cmt_send(cat, table):
+    import comments as CM
+
+    rows = table.values.tolist() if hasattr(table, "values") else (table or [])
+    sent, errs = 0, []
+    for r in rows:
+        if not r or not r[0] or not str(r[5]).strip():
+            continue
+        slug, tid_ = str(r[6]).split("|", 1)
+        try:
+            CM.send(cat, slug, tid_, str(r[5]))
+            sent += 1
+        except Exception as e:  # noqa: BLE001
+            errs.append(str(e)[:120])
+    tbl, msg = cmt_table(cat)
+    return (f"✅ Đã gửi {sent} trả lời." + (f" Lỗi: {'; '.join(errs[:3])}" if errs else "") + "\n\n" + msg), tbl
+
+
+def cmt_ideas(cat):
+    import comments as CM
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước.", gr.update(choices=[])
+    p = CM.ideas(cat)
+    if not p:
+        return "Chưa đủ câu hỏi từ bình luận (cần ít nhất 3). Tải bình luận trước.", gr.update(choices=[])
+    ideas = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+    return p.read_text(encoding="utf-8"), gr.update(choices=[i["title"] for i in ideas], value=None)
+
+
+def use_cmt_idea(cat, title):
+    fmt_u, min_u = gr.update(), gr.update()
+    f = ROOT / "topics" / (cat or "") / "comment-ideas.json"
+    if title and f.exists():
+        for i in json.loads(f.read_text(encoding="utf-8")):
+            if i.get("title") == title:
+                if i.get("format") == "short":
+                    fmt_u = gr.update(value=[k for k, v in FMT_CHOICES.items() if v == "short"][0])
+                else:
+                    fmt_u = gr.update(value=[k for k, v in FMT_CHOICES.items() if v == "long"][0])
+                    min_u = gr.update(value=max(1.0, min(12.0, float(i.get("minutes") or 6))))
+    return title, gr.Tabs(selected="create"), fmt_u, min_u
+
+
+def dash_view(cat):
+    import dashboard as D
+
+    return gr.update(value=D.table(cat or None)), D.summary(cat or None)
+
+
+def dash_fetch(cat):
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước.", gr.update(), gr.update()
+        return
+    out = []
+    for line in stream([str(PY), "-u", "analytics.py", "fetch", cat]):
+        if line.startswith("__EXIT__"):
+            break
+        out.append(line)
+        yield "\n".join(out[-6:]), gr.update(), gr.update()
+    tbl, summ = dash_view(cat)
+    yield "\n".join(out[-6:]), tbl, summ
+
+
+def fb_state(tid):
+    import facebook_upload as FB
+
+    if not tid or tid == NEW_TOPIC:
+        return "Chọn chủ đề."
+    try:
+        return f"✅ Facebook Page: **{FB.check(tid)}**"
+    except BaseException as e:  # noqa: BLE001
+        return f"⚪ {e}"
+
+
+def fb_save(tid, page_id, token):
+    import facebook_upload as FB
+
+    if not tid or tid == NEW_TOPIC:
+        return "Chọn chủ đề trước.", gr.update()
+    try:
+        name = FB.save_cfg(tid, page_id, token)
+        return f"✅ Đã gắn Page **{name}** cho chủ đề này (token lưu cục bộ, không lên git).", gr.update(value="")
+    except BaseException as e:  # noqa: BLE001
+        return f"❌ {e}", gr.update()
+
+
+def fb_post(slug):
+    import facebook_upload as FB
+
+    if not slug:
+        return "Chọn video."
+    try:
+        i = FB.upload(slug, publish=False)
+        return f"✅ Đã đăng {i.get('kind')} lên Page '{i.get('page')}' dạng **{i.get('state')}**. Vào Meta Business Suite xem lại rồi đăng/hẹn giờ."
+    except BaseException as e:  # noqa: BLE001
+        return f"❌ {e}"
+
+
 def run_niche(cat, seeds, n_ideas, lang):
     if not T.get(cat):
         yield "⛔ Chọn chủ đề chính trước.", "", gr.update(), gr.update()
@@ -839,6 +998,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             visual = gr.Radio(list(VISUAL_CHOICES), value=list(VISUAL_CHOICES)[0], label="Hình ảnh (video dài)")
             budget = gr.Number(value=300, label="Ngân sách credit Flow cả video", precision=0)
             review_on = gr.Checkbox(value=True, label="Biên tập, kiểm chứng và kiểm tra hình bằng Claude")
+            preview_on = gr.Checkbox(value=True, label="Render bản xem nhanh để duyệt (nhanh ~2 lần; bản 1080p render khi bấm Duyệt)")
         with gr.Row():
             style = gr.Dropdown(list(STYLE_CHOICES), value=list(STYLE_CHOICES)[0], label="Phong cách phụ đề")
             transition = gr.Dropdown(list(TRANS_CHOICES), value=list(TRANS_CHOICES)[0], label="Chuyển cảnh")
@@ -859,7 +1019,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             desc = gr.Textbox(label="Mô tả", lines=4, buttons=["copy"])
             tags = gr.Textbox(label="Hashtag", buttons=["copy"])
             note = gr.Markdown()
-            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on],
+            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on],
                      [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
 
         with gr.Tab("Duyệt", id="review"):
@@ -880,6 +1040,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     r_title = gr.Textbox(label="Tiêu đề", buttons=["copy"])
                     r_desc = gr.Textbox(label="Mô tả", lines=6, buttons=["copy"])
                     r_topts = gr.Radio(choices=[], label="Tiêu đề gợi ý theo SEO (bấm để dùng)")
+                    r_tpick = gr.Radio(choices=[], label="Thumbnail chính (2 kiểu còn lại: thử bằng Test & Compare trong YouTube Studio, file ở thư mục thumbs/)",
+                                       visible=False)
                     r_tags = gr.Textbox(label="Hashtag", buttons=["copy"])
                     r_ytags = gr.Textbox(label="Tags YouTube (cách nhau dấu phẩy, tổng <= 500 ký tự)", lines=2)
                     r_savet = gr.Button("Lưu tiêu đề/mô tả/tags", size="sm")
@@ -889,6 +1051,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             with gr.Row():
                 r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
                 r_ok = gr.Button("Duyệt & xếp lịch đăng", variant="primary", scale=1)
+                r_fb = gr.Button("Đăng Facebook (nháp)", scale=1)
             with gr.Row():
                 r_note = gr.Textbox(label="Cần sửa gì? (vd: cảnh 12 bỏ chữ 'rẻ tiền'; ảnh cảnh 5 thêm tay vịn)", scale=4)
                 r_fix = gr.Button("Yêu cầu sửa", variant="secondary", scale=1)
@@ -902,6 +1065,9 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             r_savet.click(review_save_text, [r_sel, r_title, r_desc, r_tags, r_ytags], r_msg).then(
                 seo_view, r_sel, [r_seo, r_topts, r_ytags])
             r_topts.input(lambda t: t, r_topts, r_title)
+            r_tpick.input(thumb_pick, [r_sel, r_tpick], r_thumb)
+            r_sel.change(thumb_choices, r_sel, r_tpick)
+            r_fb.click(fb_post, r_sel, r_msg, concurrency_id="youtube")
             r_ok.click(review_approve, [r_sel, cat_sel, r_check, r_slot, r_title, r_desc, r_tags, r_ytags], [r_msg, r_sel, r_count],
                        concurrency_id="youtube")
             r_fix.click(review_fix, [r_sel, r_note, cat_sel], [r_log, r_msg, r_sel, r_count], concurrency_id="pipeline")
@@ -938,7 +1104,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                          concurrency_id="youtube")
             jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
             open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
-            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on],
+            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
 
         with gr.Tab("Phân tích", id="analyze"):
@@ -983,6 +1149,43 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             q_stop.click(queue_stop, None, q_msg).then(queue_status, None, q_state)
             q_ref.click(queue_status, None, q_state)
             a_use.click(use_idea, [a_idea, a_old], [topic, tabs, fmt, minutes])
+
+        with gr.Tab("Bình luận", id="comments"):
+            gr.Markdown("Đọc bình luận mới trên kênh của chủ đề chính đang chọn, Claude soạn sẵn trả lời. **Không gửi gì tự động**: "
+                        "chỉ trả lời được tích ở cột Gửi mới được đăng khi bạn bấm Gửi. Bình luận khẩn cấp/khiếu nại được "
+                        "đánh dấu để bạn tự xử lý. Cần kết nối lại kênh một lần để cấp quyền bình luận.")
+            with gr.Row():
+                c_fetch = gr.Button("Tải bình luận mới & soạn trả lời", variant="primary")
+                c_ref = gr.Button("Làm mới bảng")
+            c_msg = gr.Markdown()
+            c_tab = gr.Dataframe(headers=CMT_COLS, datatype=["bool", "str", "str", "str", "str", "str", "str"],
+                                 interactive=True, wrap=True, column_count=(7, "fixed"))
+            c_send = gr.Button("Gửi các trả lời đã tích", variant="stop")
+            with gr.Accordion("Ý tưởng video từ câu hỏi của người xem", open=False):
+                c_ideas_btn = gr.Button("Gom ý tưởng từ bình luận")
+                c_ideas = gr.Markdown()
+                with gr.Row():
+                    c_pick = gr.Radio(choices=[], label="Chọn ý tưởng", scale=4)
+                    c_use = gr.Button("Dùng làm chủ đề video", variant="primary", scale=1)
+            c_fetch.click(cmt_fetch, cat_sel, [c_msg, c_tab], concurrency_id="youtube")
+            c_ref.click(cmt_table, cat_sel, [c_tab, c_msg])
+            c_send.click(cmt_send, [cat_sel, c_tab], [c_msg, c_tab], concurrency_id="youtube")
+            c_ideas_btn.click(cmt_ideas, cat_sel, [c_ideas, c_pick])
+            c_use.click(use_cmt_idea, [cat_sel, c_pick], [topic, tabs, fmt, minutes])
+
+        with gr.Tab("Thống kê", id="stats"):
+            gr.Markdown("Chi phí từng video (credit Flow, lượt gọi Claude, thời gian làm) đặt cạnh số liệu YouTube, để biết "
+                        "kiểu video nào đáng làm. Dấu ~ là credit ước tính (video làm trước khi có bảng này).")
+            with gr.Row():
+                d_ref = gr.Button("Làm mới")
+                d_fetch = gr.Button("Tải số liệu YouTube (chủ đề đang chọn)")
+            d_msg = gr.Markdown()
+            d_sum = gr.Markdown()
+            import dashboard as _D
+            d_tab = gr.Dataframe(headers=_D.COLS, interactive=False, wrap=True)
+            d_ref.click(dash_view, cat_sel, [d_tab, d_sum])
+            d_fetch.click(dash_fetch, cat_sel, [d_msg, d_tab, d_sum], concurrency_id="youtube")
+            cat_sel.change(dash_view, cat_sel, [d_tab, d_sum])
 
         with gr.Tab("Chủ đề chính", id="topics"):
             gr.Markdown("Mỗi **chủ đề chính** là một kênh: mô tả định hướng (Claude bám theo khi viết kịch bản và gợi ý ý "
@@ -1058,6 +1261,19 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 lambda v: (gr.update(choices=[("➕ Thêm chủ đề mới", NEW_TOPIC), *topic_choices()], value=v),
                            gr.update(choices=topic_choices())), t_sel, [t_sel, cat_sel])
             yt_chk.click(yt_state, t_sel, yt_msg)
+            with gr.Accordion("Facebook Page (tùy chọn): đăng Reels / video dạng nháp", open=False):
+                gr.Markdown("Tự thiết lập một lần: tạo app ở developers.facebook.com, dùng Graph API Explorer lấy **Page access "
+                            "token dài hạn** với quyền pages_show_list, pages_read_engagement, pages_manage_posts, publish_video. "
+                            "Dán Page ID + token dưới đây (lưu ở topics/<id>/facebook.json, không đưa lên git).")
+                with gr.Row():
+                    fb_pid = gr.Textbox(label="Page ID")
+                    fb_tok = gr.Textbox(label="Page access token", type="password")
+                with gr.Row():
+                    fb_sv = gr.Button("Lưu & kiểm tra")
+                    fb_ck = gr.Button("Kiểm tra Page")
+                fb_msg = gr.Markdown()
+            fb_sv.click(fb_save, [t_sel, fb_pid, fb_tok], [fb_msg, fb_tok])
+            fb_ck.click(fb_state, t_sel, fb_msg)
 
         with gr.Tab("Cài đặt"):
             gr.Markdown("### Logo mặc định\nDùng khi chủ đề chính chưa có tên kênh/logo riêng. Logo nằm góc dưới-phải "

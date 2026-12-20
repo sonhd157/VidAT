@@ -165,6 +165,7 @@ def compact(data: dict) -> str:
 def ask_claude(prompt: str, timeout: int = 400) -> dict:
     last = ""
     for attempt in range(1, 3):
+        __import__('usage').note(claude_calls=1)
         r = subprocess.run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""],
                            input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, cwd=str(OUT))

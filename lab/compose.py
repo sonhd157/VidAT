@@ -37,6 +37,70 @@ def esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+# ---------------------------------------------------------------- thẻ đồ họa thông tin
+def card_html(i: int, c: dict, s: float, md: float, track: int, z: int) -> str:
+    t = c["type"]
+    title = f'<div class="ctl">{esc(c.get("title", ""))}</div>' if c.get("title") else ""
+    if t == "compare":
+        col = lambda cls, head, xs, mark: (f'<div class="ccol {cls}"><div class="chd">{mark} {head}</div>'  # noqa: E731
+                                           + "".join(f'<div class="cit" id="a{i}x{cls}{k}">{esc(x)}</div>' for k, x in enumerate(xs))
+                                           + "</div>")
+        inner = f'<div class="ccmp">{col("do", "Nên", c["do"], "✓")}{col("dont", "Tránh", c["dont"], "✕")}</div>'
+    elif t == "stat":
+        src = f'<div class="csrc">Nguồn: {esc(c["source"])}</div>' if c.get("source") else ""
+        inner = (f'<div class="cstat"><div class="cval" id="a{i}v">{esc(c["value"])}</div>'
+                 f'<div class="clab" id="a{i}l">{esc(c.get("label", ""))}</div>{src}</div>')
+    else:
+        rows = []
+        for k, x in enumerate(c["items"]):
+            mark = f'<span class="cnum">{k + 1}</span>' if t == "steps" else '<span class="cchk">✓</span>'
+            rows.append(f'<div class="crow" id="a{i}r{k}">{mark}<span class="ctx">{esc(x)}</span></div>')
+        inner = f'<div class="clist {t}">' + "".join(rows) + "</div>"
+    return (f'<div id="a{i}" class="bg card clip" style="z-index:{z};opacity:0" data-start="{s}" data-duration="{md}" '
+            f'data-track-index="{track}"><div class="cglow"></div><div class="cpanel">{title}{inner}</div></div>')
+
+
+def _norm(w: str) -> str:
+    return re.sub(r"[^\w]", "", w.lower())
+
+
+def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[str]:
+    """Các ý hiện dần: ý nào có từ khớp lời đọc thì hiện đúng lúc đọc tới, còn lại chia đều trong 75% đầu cảnh."""
+    words = [_norm(w) for w in text.split()]
+    js = [f"tl.fromTo('#a{i} .cglow', {{scale:1, rotation:0}}, {{scale:1.15, rotation:8, duration:{md:.2f}, ease:'sine.inOut'}}, {s});",
+          f"tl.fromTo('#a{i} .ctl', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power3.out'}}, {s + 0.15:.3f});"]
+    if c["type"] == "stat":
+        js.append(f"tl.fromTo('#a{i}v', {{scale:0.4, opacity:0}}, {{scale:1, opacity:1, duration:0.6, ease:'back.out(1.7)'}}, {s + 0.4:.3f});")
+        js.append(f"tl.fromTo('#a{i}l', {{y:24, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power2.out'}}, {s + 0.9:.3f});")
+        return js
+    if c["type"] == "compare":
+        ids = [f"#a{i}xdo{k}" for k in range(len(c["do"]))] + [f"#a{i}xdont{k}" for k in range(len(c["dont"]))]
+        texts = c["do"] + c["dont"]
+    else:
+        ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
+        texts = c["items"]
+    n = len(ids)
+    span = max(1.2, md * 0.75 - 0.6)
+    last, at_list = s + 0.5, []
+    for k, tx in enumerate(texts):
+        at = s + 0.6 + span * k / max(1, n)
+        key = [_norm(w) for w in tx.split() if len(_norm(w)) > 2]
+        for j in range(len(words)):  # dò cụm 2 từ đầu tiên của ý trong lời đọc
+            if key and words[j] == key[0] and (len(key) < 2 or words[j + 1:j + 2] == key[1:2]):
+                cand = s + wt[j][0] - 0.15
+                if cand > last:
+                    at = cand
+                    break
+        at = max(at, last + 0.25)
+        at_list.append(at)
+        last = at
+    for sel, at in zip(ids, at_list):
+        js.append(f"tl.fromTo('{sel}', {{x:-60, opacity:0}}, {{x:0, opacity:1, duration:0.4, ease:'power3.out'}}, {at:.3f});")
+        if c["type"] in ("checklist", "steps"):
+            js.append(f"tl.fromTo('{sel} span:first-child', {{scale:0}}, {{scale:1, duration:0.35, ease:'back.out(2.4)'}}, {at + 0.12:.3f});")
+    return js
+
+
 # ---------------------------------------------------------------- căn thời gian
 def speech_segments(audio: Path, dur: float) -> list[tuple[float, float]]:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(audio), "-af", "silencedetect=noise=-36dB:d=0.12",
@@ -154,7 +218,14 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         track = 2 if i % 2 == 0 else 8
         kind, src, inner = art_for(i, sc)
         z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
-        if kind in ("video", "img"):
+        if kind == "card":
+            html.append(card_html(i, sc["card"], s, md, track, 41))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+            js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
+            if not last:
+                js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
+            js.extend(card_js(i, sc["card"], s, md, word_times(sc["text"].split(), job / "audio" / f"s{i}.mp3", tm["dur"]),
+                              sc["text"]))
+        elif kind in ("video", "img"):
             uses_media = True
             tag = (f'<video id="a{i}" class="bg clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
                    f'data-track-index="{track}" src="{src}" muted playsinline></video>') if kind == "video" else \
@@ -181,8 +252,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             js.append(f"tl.fromTo('#a{i} svg', {{scale:0.9, rotation:-2}}, {{scale:1.04, rotation:2, duration:{md:.2f}, "
                       f"ease:'sine.inOut'}}, {s});")
 
-        # chuyển cảnh vào cảnh i (từ cảnh i-1)
-        if i > 0:
+        # chuyển cảnh vào cảnh i (từ cảnh i-1); thẻ đồ họa tự mờ vào
+        if i > 0 and kind != "card":
             t = trans_list[(i - 1) % len(trans_list)] if trans_mode == "mix" else trans_mode
             at = s - 0.05
             if t == "fade":
@@ -220,8 +291,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                       f"{s + 0.45:.3f});")
             js.append(f"tl.to('#ch{i}', {{xPercent:-115, opacity:0, duration:0.45, ease:'power2.in'}}, {s + 0.15 + cd - 0.5:.3f});")
 
-        # tiêu đề cảnh (chữ lớn phía trên)
-        big = (sc.get("big") or "").strip()
+        # tiêu đề cảnh (chữ lớn phía trên); thẻ đồ họa đã có tiêu đề riêng
+        big = "" if kind == "card" else (sc.get("big") or "").strip()
         if big:
             kd = round((nxt if not last else total) - s, 3)
             html.append(f'<div id="k{i}" class="kick clip" data-start="{s}" data-duration="{kd}" data-track-index="1">'
@@ -321,11 +392,32 @@ TEMPLATE = """<!doctype html>
       .bg { position:absolute; left:0; top:0; width:__W__px; height:__H__px; object-fit:cover; transform-origin:50% 50%; }
       .bgart { position:absolute; left:0; top:0; width:__W__px; height:__H__px; display:flex; align-items:center;
                justify-content:center; background: radial-gradient(120% 80% at 50% 35%, #1b2a5c 0%, #0b1020 70%); }
-      #flash { position:absolute; inset:0; background:#fff; opacity:0; z-index:60; }
-      #leak { position:absolute; inset:-15%; opacity:0; z-index:61; mix-blend-mode:screen; filter:blur(30px);
+      #flash { position:absolute; inset:0; background:#fff; opacity:0; z-index:30; }
+      #leak { position:absolute; inset:-15%; opacity:0; z-index:31; mix-blend-mode:screen; filter:blur(30px);
               background: radial-gradient(ellipse 45% 70% at 15% 55%, rgba(255,214,150,.95), transparent 60%),
                           radial-gradient(ellipse 50% 60% at 80% 35%, rgba(255,90,60,.7), transparent 70%); }
-      .kick { position:absolute; z-index:50; overflow:hidden; padding-bottom:22px; }
+      .card { position:absolute; inset:0; overflow:hidden;
+              background:radial-gradient(120% 90% at 20% 15%, #1d2b5c 0%, #0d1430 55%, #070b1c 100%); }
+      .card .cglow { position:absolute; width:900px; height:900px; right:-260px; top:-300px; border-radius:50%;
+              background:radial-gradient(circle, rgba(255,183,3,.22) 0%, rgba(255,183,3,0) 65%); }
+      .card .cpanel { position:absolute; color:#fff; }
+      .card .ctl { font-weight:900; color:var(--accent); line-height:1.1; margin-bottom:28px; }
+      .card .crow { display:flex; align-items:center; gap:24px; background:rgba(255,255,255,.07);
+              border-radius:18px; padding:14px 26px; margin-bottom:16px; font-weight:700; line-height:1.18; }
+      .card .cchk, .card .cnum { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center;
+              border-radius:50%; background:var(--accent); color:#111; font-weight:900; }
+      .card .ccmp { display:flex; gap:28px; }
+      .card .ccol { flex:1; border-radius:22px; padding:20px 24px; }
+      .card .ccol.do { background:rgba(46,204,113,.16); border:3px solid rgba(46,204,113,.75); }
+      .card .ccol.dont { background:rgba(231,76,60,.16); border:3px solid rgba(231,76,60,.75); }
+      .card .chd { font-weight:900; margin-bottom:12px; }
+      .card .ccol.do .chd { color:#5be38f; } .card .ccol.dont .chd { color:#ff7a6b; }
+      .card .cit { font-weight:700; line-height:1.2; margin-bottom:12px; }
+      .card .cstat { text-align:left; }
+      .card .cval { font-weight:900; color:var(--accent); line-height:1; }
+      .card .clab { font-weight:800; line-height:1.2; margin-top:14px; }
+      .card .csrc { font-weight:600; opacity:.75; margin-top:22px; }
+      .kick { position:absolute; z-index:50; overflow:hidden; padding-top:10px; padding-bottom:22px; }
       .kick .kt { display:block; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
                   color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.6); }
       .kick .kbar { position:absolute; left:0; bottom:0; border-radius:6px; background:var(--accent); transform-origin:0 50%; }
@@ -377,6 +469,10 @@ __LAYOUT__
 # Shorts 9:16: chữ trong vùng an toàn chung TikTok/Reels/Shorts (y <= 1248, x 120-780 vì cột nút bên phải)
 PORTRAIT_CSS = """
       .bgart svg { width:900px; height:506px; margin-top:-120px; }
+      .card .cpanel { left:110px; top:430px; width:690px; }  /* trên phụ đề (y 1018), tránh cột nút bên phải */
+      .card .ctl { font-size:62px; } .card .crow { font-size:42px; } .card .cchk, .card .cnum { width:58px; height:58px; font-size:34px; }
+      .card .ccmp { flex-direction:column; gap:18px; } .card .chd { font-size:42px; } .card .cit { font-size:38px; }
+      .card .cval { font-size:200px; } .card .clab { font-size:52px; } .card .csrc { font-size:30px; }
       #topshade { position:absolute; left:0; top:0; width:1080px; height:720px; z-index:40; pointer-events:none;
                   background:linear-gradient(to bottom, rgba(5,8,20,.72) 0%, rgba(5,8,20,.45) 45%, rgba(5,8,20,0) 100%); }
       #botshade { position:absolute; left:0; bottom:0; width:1080px; height:860px; z-index:40; pointer-events:none;
@@ -400,6 +496,10 @@ PORTRAIT_CSS = """
 # Video dài 16:9: phụ đề 1 dòng chữ lớn ở đáy (dễ đọc cho người lớn tuổi), thẻ chương bên trái, logo góc dưới-phải
 LANDSCAPE_CSS = """
       .bgart svg { width:1200px; height:675px; margin-top:-80px; }
+      .card .cpanel { left:170px; top:120px; width:1500px; }  /* trên phụ đề (y 806) */
+      .card .ctl { font-size:76px; } .card .crow { font-size:52px; } .card .cchk, .card .cnum { width:68px; height:68px; font-size:38px; }
+      .card .chd { font-size:54px; } .card .cit { font-size:48px; }
+      .card .cval { font-size:220px; } .card .clab { font-size:58px; max-width:1300px; } .card .csrc { font-size:30px; }
       #topshade { position:absolute; left:0; top:0; width:1920px; height:340px; z-index:40; pointer-events:none;
                   background:linear-gradient(to bottom, rgba(5,8,20,.55) 0%, rgba(5,8,20,0) 100%); }
       #botshade { position:absolute; left:0; bottom:0; width:1920px; height:430px; z-index:40; pointer-events:none;

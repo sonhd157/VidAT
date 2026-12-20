@@ -78,6 +78,7 @@ def main() -> None:
     ap.add_argument("--pick", default="", help="số thứ tự ý tưởng, vd 1,3,5")
     ap.add_argument("--category", required=True, help="id chủ đề chính (kênh)")
     ap.add_argument("--pause", type=int, default=60, help="nghỉ giữa hai video (giây), tránh dồn dập lên Flow")
+    ap.add_argument("--allow-similar", action="store_true", help="vẫn làm chủ đề gần giống video đã có")
     ap.add_argument("--start-at", help="giờ bắt đầu HH:MM (vd 23:00) - chạy qua đêm")
     ap.add_argument("--topics-json", help="file JSON [{topic, args:[...]}] (giao diện dùng)")
     a = ap.parse_args(argv)
@@ -110,8 +111,15 @@ def main() -> None:
                 log(f"  bỏ qua bước học số liệu: {e}")
     results = []
     log(f"Hàng đợi {len(topics)} video, kênh '{a.category}', tham số thêm: {' '.join(extra) or '(mặc định)'}")
+    import dedupe
+
     for i, (t, own) in enumerate(topics, 1):
         log(f"=== [{i}/{len(topics)}] {t}")
+        near = dedupe.similar_titles(t, a.category)
+        if near and not a.allow_similar:
+            log(f"BỎ QUA: gần giống video đã có '{near[0][1][:60]}' ({near[0][2]:.0%}). Dùng --allow-similar nếu vẫn muốn làm.")
+            results.append({"topic": t, "ok": False, "skipped": "trùng", "similar": near[0][0], "minutes": 0})
+            continue
         t0 = time.time()
         own = [] if "--format" in extra else own  # tham số chung sau -- được ưu tiên
         r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), t, "--category", a.category, *own, *extra], cwd=ROOT)

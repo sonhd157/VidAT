@@ -157,6 +157,43 @@ Chạy tự động sau bước kit, không cần API key, chỉ dùng dữ li�
 Kết quả lưu ở `jobs/<video>/seo.json`; xóa file này rồi chạy lại từ bước SEO để làm lại (không tốn credit Flow).
 Bỏ bước này: `--no-seo`.
 
+## Chất lượng video (âm thanh, mở đầu, thẻ thông tin, thumbnail)
+
+- **Âm thanh chuẩn YouTube:** giọng + nhạc nền (nếu có trong `music/`) + tiếng "whoosh" nhẹ khi chuyển cảnh (Shorts: mọi
+  cảnh; video dài: chỉ đầu chương), nhạc tự giảm khi có lời, cả bản trộn chuẩn hóa về **-14 LUFS**, đỉnh ≤ -1,5 dBTP.
+  Tắt whoosh: `--no-sfx`; tắt nhạc: `--no-music`.
+- **Nhiều câu mở đầu:** sau khi viết kịch bản, Claude viết 3 câu mở đầu khác kiểu (câu hỏi đúng nỗi lo / tình huống cụ thể
+  / lời hứa giá trị), chấm cùng bản gốc theo: cụ thể, tò mò thật, khớp tiêu đề, trung thực, dễ nghe. Chỉ thay khi hơn bản
+  gốc ít nhất 0,5 điểm. Kết quả trong `script.json` → `hooks`. Tắt: `--no-hook`.
+- **Thẻ đồ họa thông tin:** Claude chèn cảnh dạng thẻ (danh sách kiểm, các bước, nên/tránh, con số có nguồn) ở khoảng
+  10-15% số cảnh của video dài (Shorts tối đa 1). Thẻ vẽ bằng code, không tốn credit, từng dòng hiện đúng lúc giọng đọc nhắc tới.
+- **3 thumbnail (video dài):** Claude đề xuất 3 chữ khác góc + ảnh nền khác nhau, 3 bố cục (chữ trái / chữ phải / dải
+  đáy) → `thumbs/thumb-1..3.jpg`. Tab Duyệt chọn cái làm thumbnail chính; tải 2 cái còn lại vào **Test & Compare** trong
+  YouTube Studio (API không hỗ trợ thử nghiệm này).
+
+## Bản xem nhanh và kiểm chứng nguồn
+
+- **Bản xem nhanh:** tích "Render bản xem nhanh để duyệt" (hoặc `--preview`): render 12 khung/giây chất lượng nháp, nhanh
+  khoảng gấp đôi. Khi bấm **Duyệt**, tool tự render bản 1080p 30 khung/giây chạy ngầm (`finalize.py`, nhật ký ở
+  `jobs/<video>/finalize.log`) rồi tải lên riêng tư nếu kênh đã kết nối. Bản xem nhanh không bao giờ được đăng.
+  Hàng đợi qua đêm luôn render bản cuối.
+- **Kiểm chứng nguồn (bước sources):** Claude tìm trên web trang chính thức (WHO, CDC, NIA, NHS, Bộ Y tế...) cho 5-8 khẳng
+  định quan trọng, đánh dấu có nguồn / chưa rõ / ngược lại kèm gợi ý sửa; tool mở thử từng link, bỏ link chết. Mô tả video có
+  mục "Nguồn tham khảo" với link thật; điểm cần xem lại vào checklist duyệt (`sources.md`). Mất khoảng 1-2 phút. Tắt: `--no-sources`.
+- **Chống nội dung lặp lại:** kịch bản mới được nhắc danh sách video đã có của kênh để chọn góc nhìn khác; sau khi viết, tool
+  so cụm 3 từ với các video cũ, trùng từ 12% trở lên thì thêm mục vào checklist duyệt (`dup.md`). Hàng đợi bỏ qua ý tưởng có
+  tiêu đề gần giống video đã có (`--allow-similar` để vẫn làm). Short cắt từ video dài không bị so với video gốc.
+
+## Bình luận và thống kê
+
+- **Tab Bình luận:** "Tải bình luận mới & soạn trả lời" đọc bình luận các video đã đăng (API chính thức), Claude soạn trả lời
+  ấm áp, không chẩn đoán/không khuyên thuốc, đánh dấu spam để bỏ qua và tình huống khẩn cấp/khiếu nại để bạn tự xem. **Không
+  gửi gì tự động:** chỉ trả lời được tích ở cột Gửi (sửa chữ được) mới đăng khi bấm Gửi. "Gom ý tưởng từ bình luận" biến câu
+  hỏi của người xem thành ý tưởng video, bấm "Dùng làm chủ đề video" để làm. Dòng lệnh: `comments.py fetch|draft|ideas <chủ đề>`.
+- **Tab Thống kê:** mỗi video một dòng: loại (Shorts/dài, ảnh/clip), credit Flow, số lượt gọi Claude, thời gian làm, trạng
+  thái, đặt cạnh lượt xem, giờ xem, % xem, CTR, người đăng ký mới; bảng tổng hợp theo loại video. Chi phí ghi tự động vào
+  `jobs/<video>/usage.json` từ bản này; video cũ hơn thì credit là ước tính (dấu ~).
+
 ## Bài học từ số liệu kênh
 
 `analytics.py learn <id chủ đề>` (hoặc nút ở tab Chủ đề chính): đọc YouTube Analytics của video đã đăng (lượt xem, % xem
@@ -263,6 +300,17 @@ Chưa tự động. API đăng của TikTok (Content Posting API) cần đăng k
 thì chỉ đăng được ở chế độ riêng tư, tài khoản phải để riêng tư, tối đa 5 người dùng/ngày. Tự động hóa trang web
 TikTok dễ bị khóa tài khoản nên tool không làm. Hiện đăng tay: lấy file `.mp4` và tiêu đề/hashtag trong Thư viện,
 bật nhãn "AI-generated content".
+
+## Facebook Page
+
+Đăng tự động qua Graph API chính thức của Meta: Shorts thành **Reels**, video dài thành video thường, mặc định ở dạng **nháp**
+để bạn xem lại trong Meta Business Suite rồi đăng/hẹn giờ. Mô tả kèm câu khai báo có dùng AI.
+
+Thiết lập một lần cho mỗi chủ đề (bạn tự làm): tạo app ở developers.facebook.com, dùng Graph API Explorer lấy **Page access
+token dài hạn** với quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `publish_video`, rồi dán Page ID
++ token ở tab **Chủ đề chính → Facebook Page** (lưu ở `topics/<id>/facebook.json`, không lên git). Sau đó tab Duyệt có nút
+**Đăng Facebook (nháp)** cho video đã duyệt và đã render bản cuối. Meta giới hạn 30 Reels/24 giờ mỗi Page.
+Dòng lệnh: `facebook_upload.py check <chủ đề>`, `facebook_upload.py upload <video> [--publish] [--dry-run]`.
 
 ## Logo kênh và nhãn AI
 
