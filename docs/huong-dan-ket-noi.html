@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VidAT: hướng dẫn kết nối YouTube, Facebook Reels, TikTok</title>
+<style>
+  :root { --ink:#1b2233; --mute:#5b6478; --line:#dfe3ec; --bg:#f6f7fb; --card:#fff; --acc:#e08a00; --ok:#1c7c4a; --warn:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 "Segoe UI", Arial, sans-serif; }
+  header { background:#0f1730; color:#fff; padding:32px 20px; }
+  header h1 { margin:0 0 6px; font-size:26px; }
+  header p { margin:0; color:#c5cce3; }
+  main { max-width:900px; margin:0 auto; padding:24px 20px 60px; }
+  nav { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 20px; margin-bottom:24px; }
+  nav a { color:#1a4fd0; text-decoration:none; margin-right:18px; white-space:nowrap; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:22px 26px; margin-bottom:24px; }
+  h2 { margin:0 0 4px; font-size:22px; }
+  h3 { margin:22px 0 6px; font-size:17px; }
+  .tag { display:inline-block; font-size:13px; font-weight:600; padding:2px 10px; border-radius:99px; margin-bottom:10px; }
+  .auto { background:#e3f4ea; color:var(--ok); } .manual { background:#fdf0d9; color:#8a5a00; }
+  ol, ul { padding-left:22px; } li { margin:6px 0; }
+  code, kbd { background:#eef0f6; border-radius:5px; padding:1px 6px; font:14px Consolas, monospace; }
+  pre { background:#0f1730; color:#e8ecf8; border-radius:8px; padding:12px 14px; overflow-x:auto; font:14px/1.5 Consolas, monospace; }
+  .note { border-left:4px solid var(--acc); background:#fff8ea; padding:10px 14px; border-radius:0 8px 8px 0; margin:14px 0; }
+  .stop { border-left:4px solid var(--warn); background:#fdeceb; padding:10px 14px; border-radius:0 8px 8px 0; margin:14px 0; }
+  .ok { border-left:4px solid var(--ok); background:#e8f6ee; padding:10px 14px; border-radius:0 8px 8px 0; margin:14px 0; }
+  table { border-collapse:collapse; width:100%; margin:10px 0; font-size:15px; }
+  th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+  th { background:#f0f2f8; }
+  footer { color:var(--mute); font-size:14px; text-align:center; margin-top:30px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kết nối kênh để VidAT đăng bài</h1>
+  <p>YouTube · Facebook Reels · TikTok. Bạn tự đăng nhập và bấm đồng ý, tool không nhập mật khẩu thay bạn.</p>
+</header>
+<main>
+
+<nav>
+  <a href="#tong-quan">Tổng quan</a>
+  <a href="#chuan-bi">Chuẩn bị</a>
+  <a href="#youtube">YouTube</a>
+  <a href="#facebook">Facebook Reels</a>
+  <a href="#tiktok">TikTok</a>
+  <a href="#thu-nghiem">Chạy thử an toàn</a>
+  <a href="#loi">Lỗi thường gặp</a>
+</nav>
+
+<section id="tong-quan">
+  <h2>Tổng quan</h2>
+  <table>
+    <tr><th>Nền tảng</th><th>Cách đăng</th><th>Mặc định an toàn</th><th>Bạn cần làm</th></tr>
+    <tr><td>YouTube</td><td>Tự động, qua YouTube Data API v3 chính thức</td><td>Riêng tư; có khai báo nội dung tổng hợp</td><td>Tạo OAuth client một lần, mỗi kênh bấm Kết nối một lần (khoảng 20 phút)</td></tr>
+    <tr><td>Facebook Reels</td><td>Tự động, qua Graph API chính thức của Meta</td><td>Nháp; có nhãn AI (<code>is_ai_generated</code>)</td><td>Tạo app Meta, lấy Page access token, dán vào tool (khoảng 30 phút)</td></tr>
+    <tr><td>TikTok</td><td><b>Đăng tay</b> (tool chưa tự đăng)</td><td>Tool chuẩn bị sẵn file MP4 + tiêu đề + hashtag</td><td>Tạo tài khoản, đăng bằng app/web TikTok, bật nhãn AI</td></tr>
+  </table>
+  <p>Mỗi <b>chủ đề chính</b> (kênh) kết nối với <b>một kênh YouTube và một Page Facebook riêng</b>; video của chủ đề nào chỉ đăng được vào đúng kênh của chủ đề đó.</p>
+  <div class="note"><b>Nguyên tắc của tool:</b> luôn giữ nhãn nội dung AI/tổng hợp; YouTube mặc định riêng tư, Facebook mặc định nháp; không tự gửi trả lời bình luận; không vượt CAPTCHA hay giới hạn của nền tảng.</div>
+</section>
+
+<section id="chuan-bi">
+  <h2>Chuẩn bị</h2>
+  <ol>
+    <li>Mở app: bấm lối tắt <b>VidAT</b> trên Desktop (hoặc <code>VidAT.bat</code> trong <code>lab\</code>), trình duyệt mở <code>http://127.0.0.1:7860</code>.</li>
+    <li>Có sẵn <b>chủ đề chính</b> (tab <b>Chủ đề chính</b>) cho từng kênh định đăng. Ví dụ hiện có: <i>Sống Khỏe Sống An</i>.</li>
+    <li>Quyết định <b>dùng tài khoản nào</b>: nên tạo kênh YouTube và Page Facebook <b>riêng cho từng chủ đề</b>, dùng chung một tài khoản Google/Facebook quản trị được. Kênh thương hiệu (Brand Account) của YouTube dùng được.</li>
+    <li>Thông tin đăng nhập là bí mật: <code>client_secret.json</code>, thư mục <code>.youtube\</code> và <code>topics\&lt;id&gt;\facebook.json</code> <b>không được chia sẻ, không commit lên git</b> (đã nằm trong <code>.gitignore</code>).</li>
+  </ol>
+</section>
+
+<section id="youtube">
+  <span class="tag auto">Tự động</span>
+  <h2>1. Kết nối YouTube</h2>
+
+  <h3>Bước A. Tạo OAuth client (làm một lần, dùng chung cho mọi kênh)</h3>
+  <ol>
+    <li>Vào <a href="https://console.cloud.google.com/">Google Cloud Console</a>, đăng nhập Gmail của bạn, <b>tạo dự án mới</b> (tên tùy ý, ví dụ <i>VidAT</i>).</li>
+    <li>Menu <b>APIs &amp; Services → Library</b>, tìm <b>YouTube Data API v3</b>, bấm <b>Enable</b>.</li>
+    <li>Vào <b>Google Auth Platform</b> (hoặc <i>OAuth consent screen</i>): chọn loại <b>External</b>, điền tên ứng dụng và email của bạn. Ở mục <b>Test users</b>, <b>thêm đúng Gmail dùng để quản lý kênh YouTube</b>.</li>
+    <li>Vào <b>Clients → Create client</b>, chọn loại <b>Desktop app</b>, đặt tên, bấm Create rồi <b>tải file JSON</b>.</li>
+    <li>Trong app VidAT: tab <b>Chủ đề chính</b>, kéo file JSON vào ô <b>client_secret.json</b> (hoặc đổi tên thành <code>client_secret.json</code> và chép vào thư mục <code>E:\DEV\VidAT\lab\</code>).</li>
+  </ol>
+
+  <h3>Bước B. Kết nối từng kênh</h3>
+  <ol>
+    <li>Tab <b>Chủ đề chính</b>, chọn đúng chủ đề ở danh sách.</li>
+    <li>Bấm <b>Kết nối kênh YouTube cho chủ đề này</b>. Trình duyệt mở trang Google.</li>
+    <li>Chọn <b>đúng tài khoản</b>, nếu có màn hình chọn kênh thì chọn <b>đúng kênh</b> của chủ đề này (kênh thương hiệu cũng được).</li>
+    <li>Google cảnh báo "Google hasn't verified this app": bấm <b>Advanced → Go to … (unsafe)</b>. Cảnh báo này bình thường vì ứng dụng là của chính bạn, đang ở chế độ thử nghiệm.</li>
+    <li>Tích các quyền được hỏi, bấm <b>Continue/Allow</b>. Quay lại app, bấm <b>Kiểm tra kênh</b>: phải hiện tên kênh bạn vừa chọn.</li>
+  </ol>
+  <p>Dòng lệnh thay thế: <code>cd E:\DEV\VidAT\lab</code> rồi <code>.\venv\Scripts\python.exe youtube_upload.py auth &lt;id-chủ-đề&gt;</code>.</p>
+
+  <div class="stop"><b>Hai điều cần biết trước khi kỳ vọng "tự đăng công khai":</b>
+    <ul>
+      <li>Dự án API <b>chưa qua kiểm duyệt (audit) của Google</b> thì mọi video upload qua API bị YouTube <b>giữ ở chế độ riêng tư</b>, dù chọn công khai. Bạn vào <b>YouTube Studio</b>, xem lại rồi bấm công khai. Muốn công khai tự động phải xin audit với Google, việc này chưa cần làm lúc đầu.</li>
+      <li>Ứng dụng OAuth ở trạng thái <i>Testing</i> thì <b>phiên đăng nhập hết hạn sau 7 ngày</b>: bấm lại <b>Kết nối kênh YouTube</b> khi tool báo mất kết nối.</li>
+    </ul>
+  </div>
+
+  <h3>Bước C. Sau khi kết nối</h3>
+  <ul>
+    <li>Tab <b>Duyệt</b>: xem video, tích checklist, bấm <b>Duyệt</b>. Tool tự xếp lịch đăng vào khung giờ trống (video dài và Shorts có lịch riêng, chỉnh ở tab <b>Chủ đề chính</b>) và render bản cuối 30 hình/giây.</li>
+    <li>Video đăng lên ở chế độ <b>riêng tư</b> và đã khai báo nội dung tổng hợp (<code>containsSyntheticMedia</code>). Bạn mở YouTube Studio kiểm tra lần cuối rồi công khai.</li>
+    <li>Sau khi có kênh thật, tab <b>Thống kê</b> và <b>Kiếm tiền</b> mới có số liệu thật (đăng ký, giờ xem, tiến độ tới ngưỡng YPP).</li>
+  </ul>
+</section>
+
+<section id="facebook">
+  <span class="tag auto">Tự động (nháp)</span>
+  <h2>2. Kết nối Facebook Page để đăng Reels</h2>
+  <p>Chỉ đăng được lên <b>Page</b> (không phải trang cá nhân). Cần bạn là <b>quản trị viên Page</b>.</p>
+
+  <h3>Bước A. Tạo ứng dụng Meta (một lần)</h3>
+  <ol>
+    <li>Vào <a href="https://developers.facebook.com/">developers.facebook.com</a>, đăng nhập bằng tài khoản Facebook quản trị Page, đăng ký nhà phát triển nếu được hỏi.</li>
+    <li><b>My Apps → Create App</b>. Chọn loại dùng cho "Other / Business" tùy giao diện hiện ra, đặt tên (ví dụ <i>VidAT</i>). Giao diện Meta hay đổi, nếu tên mục khác thì chọn mục gần nghĩa nhất.</li>
+    <li>Ứng dụng ở chế độ <b>Development</b> là đủ vì bạn chỉ đăng lên Page của chính mình. Không cần gửi duyệt ứng dụng.</li>
+  </ol>
+
+  <h3>Bước B. Lấy Page access token</h3>
+  <ol>
+    <li>Mở <b>Tools → Graph API Explorer</b>. Chọn ứng dụng vừa tạo.</li>
+    <li>Ở <b>User or Page → Get User Access Token</b>, thêm các quyền: <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_posts</code>, <code>publish_video</code>. Bấm <b>Generate Access Token</b>, đăng nhập và <b>chọn đúng Page</b> khi được hỏi.</li>
+    <li>Token vừa tạo là token <i>ngắn hạn</i> của người dùng. Đổi sang <b>token dài hạn</b> bằng công cụ <b>Access Token Debugger → Extend Access Token</b> (hoặc gọi endpoint đổi token theo tài liệu Meta), rồi gọi <code>me/accounts</code> trong Graph API Explorer để lấy <b>Page access token</b> của đúng Page (token Page sinh từ token người dùng dài hạn thường không hết hạn theo ngày; kiểm tra bằng Access Token Debugger).</li>
+    <li><b>Page ID</b>: nằm trong kết quả <code>me/accounts</code> (trường <code>id</code>), hoặc ở trang Page → <i>About/Giới thiệu → Page transparency</i>.</li>
+  </ol>
+
+  <h3>Bước C. Dán vào VidAT</h3>
+  <ol>
+    <li>Tab <b>Chủ đề chính</b>, chọn chủ đề, mở mục <b>Facebook Page (tùy chọn)</b>.</li>
+    <li>Dán <b>Page ID</b> và <b>Page access token</b>, bấm <b>Lưu &amp; kiểm tra</b>. Phải hiện tên Page. Token lưu ở <code>topics\&lt;id&gt;\facebook.json</code>, không lên git.</li>
+    <li>Muốn Shorts đã duyệt tự lên Page: tích <b>Tự đăng Shorts lên Page thành Reels NHÁP sau khi duyệt</b>. Không tích thì dùng nút <b>Đăng Facebook (nháp)</b> trong tab Duyệt cho từng video.</li>
+  </ol>
+
+  <h3>Reels: tool kiểm tra gì trước khi gửi</h3>
+  <ul>
+    <li>Độ dài <b>3-90 giây</b>, <b>24-60 hình/giây</b>, khung dọc tối thiểu 540x960. Bản <i>xem nhanh</i> (12 hình/giây) bị chặn: phải <b>Duyệt</b> để có bản render cuối 30 hình/giây rồi mới đăng.</li>
+    <li>Meta giới hạn <b>30 Reels qua API mỗi 24 giờ</b> cho một Page; tool đếm và dừng khi tới hạn.</li>
+    <li>Luôn gửi nhãn <code>is_ai_generated=true</code> và câu khai báo AI trong chú thích. Reels ở dạng <b>nháp</b>: bạn mở <b>Meta Business Suite</b> xem lại, rồi đăng hoặc hẹn giờ.</li>
+  </ul>
+  <div class="note">Chưa tìm được trang chính thức của Meta xác nhận Page ở Việt Nam có được kiếm tiền từ Reels hay không. Xem trong Meta Business Suite, mục <b>Kiếm tiền</b> của Page, trước khi đặt kỳ vọng doanh thu từ Facebook.</div>
+  <p>Kiểm tra bằng dòng lệnh: <code>.\venv\Scripts\python.exe facebook_upload.py check &lt;id-chủ-đề&gt;</code>.</p>
+</section>
+
+<section id="tiktok">
+  <span class="tag manual">Đăng tay</span>
+  <h2>3. TikTok</h2>
+  <p>Tool <b>chưa tự đăng TikTok</b>, và chủ ý không làm vậy:</p>
+  <ul>
+    <li>API đăng chính thức (Content Posting API) cần đăng ký ứng dụng nhà phát triển và được TikTok duyệt. Khi chưa duyệt, video chỉ đăng được ở chế độ riêng tư, tài khoản phải để riêng tư, và giới hạn khoảng 5 người dùng mỗi ngày.</li>
+    <li>Tự động hóa trang web TikTok bằng trình duyệt dễ bị khóa tài khoản, nên tool không làm.</li>
+  </ul>
+
+  <h3>Quy trình đăng tay (khoảng 2 phút mỗi video)</h3>
+  <ol>
+    <li>Tạo (hoặc đăng nhập) tài khoản TikTok cho kênh. Nên dùng <b>tài khoản riêng cho từng chủ đề</b>, không trộn nội dung khác nhau.</li>
+    <li>Trong VidAT, tab <b>Thư viện</b>, chọn video đã duyệt. Mục <b>Sản phẩm phụ → Làm sản phẩm phụ</b> tạo sẵn <b>gói đăng tay</b> (tiêu đề, chú thích, hashtag cho TikTok/Reels/Zalo).</li>
+    <li>Lấy file <code>.mp4</code> bản <b>cuối</b> (30 hình/giây) của video Shorts trong thư mục <code>jobs\&lt;tên-video&gt;\</code> (thư mục dữ liệu đặt ở Cài đặt; hiện là <code>F:\VideoAT\</code>).</li>
+    <li>Đăng bằng ứng dụng TikTok trên điện thoại hoặc tiktok.com/upload. Chép chú thích và hashtag từ gói đăng tay.</li>
+    <li><b>Bật nhãn "AI-generated content"</b> (mục <i>Hiển thị thêm / More options → AI-generated content</i>) trước khi đăng. Đây là yêu cầu của TikTok với nội dung do AI tạo và cũng là nguyên tắc của dự án.</li>
+  </ol>
+  <div class="note">Nếu sau này bạn muốn tự đăng: cần đăng ký app ở TikTok for Developers, xin quyền Content Posting API, chờ duyệt. Khi đó nói với tôi để thêm vào tool (đang nằm trong danh sách cân nhắc, chưa làm).</div>
+</section>
+
+<section id="thu-nghiem">
+  <h2>Chạy thử an toàn lần đầu</h2>
+  <ol>
+    <li>Kết nối YouTube xong, bấm <b>Kiểm tra kênh</b>: đúng tên kênh chưa.</li>
+    <li>Lấy một video đã duyệt, chạy thử không gửi gì: <code>.\venv\Scripts\python.exe youtube_upload.py upload &lt;tên-video&gt; --dry-run</code> (chỉ in dữ liệu sẽ gửi).</li>
+    <li>Đăng thật một video ở chế độ <b>riêng tư</b> (mặc định). Mở YouTube Studio kiểm tra: tiêu đề, mô tả, thumbnail, nhãn nội dung tổng hợp, logo góc dưới-phải.</li>
+    <li>Với Facebook: <code>facebook_upload.py upload &lt;video&gt; --dry-run</code>, rồi đăng một Reels <b>nháp</b> và mở Meta Business Suite xem.</li>
+    <li>Chỉ khi cả hai ổn mới bật tự đăng sau duyệt hoặc chạy hàng đợi qua đêm với <code>--upload youtube</code>.</li>
+  </ol>
+  <div class="ok"><b>Hiện trong máy bạn:</b> còn một video sẵn sàng làm thử, <i>nha-an-toan-ong-ba-short1</i> (Shorts, biên tập chấm "đạt" 8/10, đã áp dụng ý bạn góp ở cảnh 1 và 3). Video này mới có bản xem nhanh: bấm <b>Duyệt</b> trong tab <b>Duyệt</b> để tool render bản cuối trước khi đăng. Trước khi đăng, tích đủ checklist, nhất là: hình minh họa không có thương hiệu thảm/dép, nhãn AI, miễn trừ trong mô tả.</div>
+</section>
+
+<section id="loi">
+  <h2>Lỗi thường gặp</h2>
+  <table>
+    <tr><th>Hiện tượng</th><th>Nguyên nhân và cách xử lý</th></tr>
+    <tr><td>Google báo "Access blocked / app not verified"</td><td>Gmail đang đăng nhập chưa có trong <b>Test users</b> của màn hình đồng ý. Thêm vào rồi thử lại.</td></tr>
+    <tr><td>Video lên YouTube nhưng luôn riêng tư</td><td>Bình thường với dự án API chưa audit. Công khai trong YouTube Studio.</td></tr>
+    <tr><td>Tool báo mất kết nối YouTube sau khoảng 7 ngày</td><td>Ứng dụng đang ở trạng thái Testing. Bấm lại <b>Kết nối kênh YouTube cho chủ đề này</b>.</td></tr>
+    <tr><td>Video đăng nhầm sang kênh khác</td><td>Tool chỉ đăng vào kênh đã kết nối cho đúng chủ đề. Nếu thấy sai kênh, kết nối lại và chọn đúng kênh ở màn hình chọn tài khoản.</td></tr>
+    <tr><td>Facebook báo token hết hạn / thiếu quyền</td><td>Tạo lại token trong Graph API Explorer với đủ 4 quyền, đổi sang token dài hạn, dán lại ở <b>Facebook Page → Lưu &amp; kiểm tra</b>.</td></tr>
+    <tr><td>Reels bị từ chối "fps/độ dài"</td><td>Đang dùng bản xem nhanh 12 hình/giây hoặc video ngoài 3-90 giây. Duyệt để có bản render cuối.</td></tr>
+    <tr><td>Render lỗi "No index.html file found"</td><td>Ổ ngoài cắm sau khi Docker Desktop chạy. Tool đã tự dựng tạm để vượt qua; muốn gọn thì khởi động lại Docker Desktop.</td></tr>
+  </table>
+</section>
+
+<footer>Tài liệu soạn ngày 20/12/2026. Giao diện Google, Meta và TikTok thay đổi thường xuyên: nếu tên mục khác, chọn mục gần nghĩa nhất hoặc xem tài liệu chính thức của từng nền tảng. Chi tiết kỹ thuật: <code>lab\README.md</code>.</footer>
+</main>
+</body>
+</html>
