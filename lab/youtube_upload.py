@@ -31,7 +31,8 @@ CLIENT_SECRET = ROOT / "client_secret.json"
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly",
-          "https://www.googleapis.com/auth/yt-analytics.readonly"]  # chỉ đọc số liệu kênh (analytics.py)
+          "https://www.googleapis.com/auth/yt-analytics.readonly",  # chỉ đọc số liệu kênh (analytics.py)
+          "https://www.googleapis.com/auth/youtube.force-ssl"]  # tải phụ đề (captions) + thêm vào danh sách phát (SEO)
 CATEGORY = {"education": "27", "people": "22", "howto": "26", "entertainment": "24", "science": "28"}
 
 
@@ -122,8 +123,14 @@ def clean_tag(h: str) -> str:
 
 def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, lang: str) -> dict:
     title = re.sub(r"[<>]", "", meta.get("title", "Video")).strip()[:100]
-    tags = [clean_tag(h) for h in meta.get("hashtags", []) if clean_tag(h)]
-    hashtags = " ".join("#" + t.replace(" ", "") for t in tags)
+    hs = [clean_tag(h) for h in meta.get("hashtags", []) if clean_tag(h)]
+    hashtags = " ".join("#" + t.replace(" ", "") for t in hs)
+    tags, total = [], 0  # tags từ bước SEO (<= 500 ký tự), thiếu thì dùng hashtag
+    for t in (meta.get("tags") or []) + hs:
+        t = re.sub(r"[<>,]", "", t).strip()
+        if t and t.lower() not in [x.lower() for x in tags] and total + len(t) + 1 <= 495:
+            tags.append(t)
+            total += len(t) + 1
     desc = re.sub(r"[<>]", "", meta.get("description", "")).strip()
     if hashtags and hashtags not in desc:
         desc = f"{desc}\n\n{hashtags}"
@@ -137,6 +144,27 @@ def build_body(meta: dict, privacy: str, publish_at: str | None, category: str, 
                         "categoryId": CATEGORY.get(category, category), "defaultLanguage": lang,
                         "defaultAudioLanguage": lang},
             "status": status}
+
+
+def add_to_playlist(yt, tid: str, name: str, vid: str, lang: str) -> str:
+    """Danh sách phát theo trụ cột nội dung (công khai, giúp người xem xem tiếp và YouTube hiểu chủ đề kênh)."""
+    cat = T.get(tid) or {}
+    known = dict(cat.get("playlists") or {})
+    pid = known.get(name)
+    if not pid:  # tìm danh sách cùng tên trên kênh trước khi tạo mới
+        r = yt.playlists().list(part="snippet", mine=True, maxResults=50).execute()
+        pid = next((p["id"] for p in r.get("items", []) if p["snippet"]["title"].strip().lower() == name.lower()), None)
+    if not pid:
+        r = yt.playlists().insert(part="snippet,status", body={
+            "snippet": {"title": name[:150], "defaultLanguage": lang,
+                        "description": f"{name} - kênh {cat.get('channel') or cat.get('name', '')}"},
+            "status": {"privacyStatus": "public"}}).execute()
+        pid = r["id"]
+    known[name] = pid
+    T.update_fields(tid, playlists=known)
+    yt.playlistItems().insert(part="snippet", body={"snippet": {"playlistId": pid, "resourceId": {
+        "kind": "youtube#video", "videoId": vid}}}).execute()
+    return pid
 
 
 def upload(slug: str, privacy: str = "private", publish_at: str | None = None, category: str = "education",
@@ -198,8 +226,25 @@ def upload(slug: str, privacy: str = "private", publish_at: str | None = None, c
             log("Đã đặt thumbnail")
         except HttpError as e:
             log(f"Chưa đặt được thumbnail (kênh cần xác minh số điện thoại?): {str(e)[:160]}")
+    srt = job / meta["subtitles"] if meta.get("subtitles") else job / "subtitles.srt"
+    if srt.exists():  # phụ đề do mình viết: YouTube lập chỉ mục, tốt cho tìm kiếm hơn phụ đề tự động
+        try:
+            yt.captions().insert(part="snippet", body={"snippet": {"videoId": vid, "language": lang,
+                                                                   "name": "Tiếng Việt" if lang == "vi" else "English",
+                                                                   "isDraft": False}},
+                                 media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream")).execute()
+            log("Đã tải phụ đề lên (captions)")
+        except HttpError as e:
+            log(f"Chưa tải được phụ đề (kết nối lại kênh để cấp quyền mới?): {str(e)[:160]}")
+    playlist_id = None
+    if meta.get("playlist"):
+        try:
+            playlist_id = add_to_playlist(yt, tid, meta["playlist"], vid, lang)
+            log(f"Đã thêm vào danh sách phát: {meta['playlist']}")
+        except HttpError as e:
+            log(f"Chưa thêm được vào danh sách phát: {str(e)[:160]}")
     info = {"channel": ch_title, "channel_id": cat["youtube"]["channel_id"], "category": tid, "id": vid, "url": url, "studio": f"https://studio.youtube.com/video/{vid}/edit",
-            "privacy": got, "publish_at": body["status"].get("publishAt"), "uploaded": datetime.now().isoformat(timespec="seconds")}
+            "privacy": got, "publish_at": body["status"].get("publishAt"), "playlist_id": playlist_id, "uploaded": datetime.now().isoformat(timespec="seconds")}
     meta["youtube"] = info
     meta["status"] = f"ĐÃ TẢI LÊN YOUTUBE ({got})" + (f", hẹn giờ {info['publish_at']}" if info["publish_at"] else "")
     meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -45,7 +45,7 @@ STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
 FMT_CHOICES = {"Shorts 9:16 (~30-45 giây)": "short", "Video dài 16:9 (có chương, thumbnail)": "long"}
 VISUAL_CHOICES = {"Ảnh Flow + hiệu ứng (0 credit)": "image", "Chủ yếu clip Flow (tốn credit)": "video"}
 STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "qa": "Kiểm tra hình AI",
-            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền",
+            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO",
             "meta": "Metadata",
             "publish": "Đăng"}
 PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
@@ -495,21 +495,45 @@ def review_open(slug, cat):
             "\n\n".join(info))
 
 
-def review_save_text(slug, title, desc, tags):
+def seo_view(slug):
+    """Điểm SEO + các tiêu đề gợi ý + tags YouTube của video."""
+    if not slug:
+        return "", gr.update(choices=[], value=None), ""
+    import seo
+
+    job = R.JOBS / slug
+    meta = R.meta_of(job)
+    sj = json.loads((job / "seo.json").read_text(encoding="utf-8")) if (job / "seo.json").exists() else {}
+    md = seo.audit_md(meta, job)
+    if sj:
+        md = (f"**Từ khóa chính:** {sj.get('primary_keyword')} · phụ: {', '.join(sj.get('secondary_keywords', [])[:4])}"
+              + (f"\n\n*{sj['why']}*" if sj.get("why") else "") + "\n\n" + md)
+    else:
+        md = "*Video này chưa chạy bước SEO: Thư viện → Chạy lại từ bước SEO (không tốn credit).* \n\n" + md
+    opts = sj.get("titles") or []
+    cur = meta.get("title")
+    return md, gr.update(choices=opts, value=cur if cur in opts else None), ", ".join(meta.get("tags", []))
+
+
+def review_save_text(slug, title, desc, tags, ytags=None):
     if not slug:
         return "Chọn video trước."
     job = R.JOBS / slug
     meta = R.meta_of(job)
+    if (title or "").strip() and title.strip() != meta.get("title"):
+        meta["seo_title_choice"] = title.strip()[:100]  # dựng lại metadata vẫn giữ tiêu đề bạn chọn
+    if ytags is not None:
+        meta["tags"] = [t.strip() for t in re.split(r"[,\n]", ytags or "") if t.strip()]
     meta["title"], meta["description"] = (title or "").strip()[:100], (desc or "").strip()
     meta["hashtags"] = [t if t.startswith("#") else f"#{t}" for t in (tags or "").split() if t.strip("#")]
     R.save_meta(job, meta)
     return "✅ Đã lưu tiêu đề/mô tả/hashtag."
 
 
-def review_approve(slug, cat, checked, slot, title, desc, tags):
+def review_approve(slug, cat, checked, slot, title, desc, tags, ytags=None):
     if not slug:
         return "Chọn video trước.", gr.update(), ""
-    review_save_text(slug, title, desc, tags)
+    review_save_text(slug, title, desc, tags, ytags)
     msg = R.approve(slug, checked or [], slot)
     upd, count = inbox_update(cat)
     return msg, upd, count
@@ -855,8 +879,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     r_info = gr.Markdown()
                     r_title = gr.Textbox(label="Tiêu đề", buttons=["copy"])
                     r_desc = gr.Textbox(label="Mô tả", lines=6, buttons=["copy"])
+                    r_topts = gr.Radio(choices=[], label="Tiêu đề gợi ý theo SEO (bấm để dùng)")
                     r_tags = gr.Textbox(label="Hashtag", buttons=["copy"])
-                    r_savet = gr.Button("Lưu tiêu đề/mô tả", size="sm")
+                    r_ytags = gr.Textbox(label="Tags YouTube (cách nhau dấu phẩy, tổng <= 500 ký tự)", lines=2)
+                    r_savet = gr.Button("Lưu tiêu đề/mô tả/tags", size="sm")
+                    with gr.Accordion("SEO", open=True):
+                        r_seo = gr.Markdown()
             r_check = gr.CheckboxGroup(choices=[], label="Checklist bắt buộc (biên tập + kiểm tra hình): tích khi đã tự kiểm")
             with gr.Row():
                 r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
@@ -869,10 +897,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             r_outs = [r_video, r_thumb, r_title, r_desc, r_tags, r_check, r_slot, r_info]
             r_refresh.click(inbox_update, cat_sel, [r_sel, r_count])
             cat_sel.change(inbox_update, cat_sel, [r_sel, r_count])
-            r_open.click(review_open, [r_sel, cat_sel], r_outs)
-            r_sel.input(review_open, [r_sel, cat_sel], r_outs)
-            r_savet.click(review_save_text, [r_sel, r_title, r_desc, r_tags], r_msg)
-            r_ok.click(review_approve, [r_sel, cat_sel, r_check, r_slot, r_title, r_desc, r_tags], [r_msg, r_sel, r_count],
+            r_open.click(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags])
+            r_sel.input(review_open, [r_sel, cat_sel], r_outs).then(seo_view, r_sel, [r_seo, r_topts, r_ytags])
+            r_savet.click(review_save_text, [r_sel, r_title, r_desc, r_tags, r_ytags], r_msg).then(
+                seo_view, r_sel, [r_seo, r_topts, r_ytags])
+            r_topts.input(lambda t: t, r_topts, r_title)
+            r_ok.click(review_approve, [r_sel, cat_sel, r_check, r_slot, r_title, r_desc, r_tags, r_ytags], [r_msg, r_sel, r_count],
                        concurrency_id="youtube")
             r_fix.click(review_fix, [r_sel, r_note, cat_sel], [r_log, r_msg, r_sel, r_count], concurrency_id="pipeline")
 

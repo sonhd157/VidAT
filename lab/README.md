@@ -139,6 +139,24 @@ Tab Chủ đề chính → **Bản sắc kênh**:
 - **Shorts dẫn về video gốc**: bật "tự cắt thêm 3 Shorts" ở hàng đợi (hoặc `--shorts-after`). Short có dòng "Xem video
   đầy đủ: <link>", link tự điền khi video gốc đã đăng; Short chỉ đăng được sau video gốc.
 
+## SEO YouTube (bước seo)
+
+Chạy tự động sau bước kit, không cần API key, chỉ dùng dữ liệu công khai:
+
+1. **Nghiên cứu từ khóa:** Claude đề xuất các cụm khán giả hay gõ → lấy **gợi ý tìm kiếm của YouTube** (autocomplete, tức
+   có người tìm thật) → bỏ cụm lạc đề → tìm thử 3 cụm khác nhau để xem đối thủ (tiêu đề, lượt xem, bao nhiêu video khớp đúng).
+2. **Viết metadata:** từ khóa chính bao quát cả video (không lấy cụm chỉ khớp một chương), 3 tiêu đề 40-70 ký tự có từ khóa
+   ở đầu và không giật tít, 2 câu đầu mô tả có từ khóa (hiện ở kết quả tìm kiếm), 10-18 tags (≤ 500 ký tự, có biến thể
+   không dấu), 3-5 hashtag ngắn, tên danh sách phát (dùng lại danh sách đã có; Short vào cùng danh sách với video gốc).
+   Bài học từ số liệu kênh (nếu có) cũng được đưa vào.
+3. **Tab Duyệt → SEO:** điểm SEO 0-100 kèm từng mục đạt/chưa đạt, chọn 1 trong 3 tiêu đề gợi ý, sửa tags. Tiêu đề bạn
+   chọn được giữ khi dựng lại metadata.
+4. **Khi đăng:** gửi tags + ngôn ngữ, tải **phụ đề .srt** làm captions (YouTube lập chỉ mục được), thêm video vào **danh
+   sách phát** (tự tạo nếu chưa có). Kênh đã kết nối trước bản này cần bấm **Kết nối kênh** lại để cấp quyền mới.
+
+Kết quả lưu ở `jobs/<video>/seo.json`; xóa file này rồi chạy lại từ bước SEO để làm lại (không tốn credit Flow).
+Bỏ bước này: `--no-seo`.
+
 ## Bài học từ số liệu kênh
 
 `analytics.py learn <id chủ đề>` (hoặc nút ở tab Chủ đề chính): đọc YouTube Analytics của video đã đăng (lượt xem, % xem

@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
-STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "meta", "publish"]
+STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "meta", "publish"]
 MUSIC = ROOT / "music"  # nhạc nền tùy chọn (mp3/m4a): music/<id chủ đề>/ hoặc music/
 GAP = 0.25  # giây nghỉ giữa các cảnh
 VOICES = {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AriaNeural"}
@@ -903,6 +903,19 @@ def stage_kit(job: Path, args) -> None:
     monetize.build_kit(job, T.get(args.category), log=log, ask_claude=ask_claude)
 
 
+def stage_seo(job: Path, args) -> None:
+    """SEO: từ khóa từ gợi ý tìm kiếm YouTube + đối thủ, tiêu đề/mô tả/tags/hashtag/danh sách phát (xem seo.py)."""
+    if getattr(args, "no_seo", False):
+        log("Bỏ qua SEO (--no-seo)")
+        return
+    import seo
+    from analyzer import ask_claude
+    from analytics import insights_text
+
+    cat = T.get(args.category)
+    seo.optimize(job, cat, log=log, ask_claude=ask_claude, lessons=insights_text(cat["id"], 1200) if cat else "")
+
+
 def parent_of(job: Path) -> tuple[str | None, str | None]:
     """(url, tiêu đề) video dài gốc nếu job là Short cắt từ nó và video gốc đã đăng."""
     f = job / "job.json"
@@ -936,18 +949,28 @@ def stage_meta(job: Path, args) -> None:
     if rev.get("disclaimer"):
         desc += "\n\n" + rev["disclaimer"]
     kit = json.loads((job / "kit.json").read_text(encoding="utf-8")) if (job / "kit.json").exists() else {}
+    sj = json.loads((job / "seo.json").read_text(encoding="utf-8")) if (job / "seo.json").exists() else {}
+    old0 = json.loads((job / "meta.json").read_text(encoding="utf-8")) if (job / "meta.json").exists() else {}
+    if sj.get("description_intro"):  # 2 dòng đầu mô tả (hiện ở kết quả tìm kiếm) có từ khóa chính
+        desc = sj["description_intro"] + "\n\n" + desc
     import monetize
 
     purl, ptitle = parent_of(job)
     extra = monetize.description_extras(job, kit, purl, ptitle)
     if extra:
         desc += "\n\n" + extra
+    titles = sj.get("titles") or []
+    pick = old0.get("seo_title_choice")  # tiêu đề người duyệt đã chọn/sửa thì giữ
     meta = {
-        "title": s["title"][:100],
+        "title": (pick or (titles[0] if titles else s["title"]))[:100],
         "description": desc + f"\n\nNội dung có sử dụng AI hỗ trợ ({parts}).",
         "ai_disclosure": ("Khi đăng: YouTube bật 'Altered or synthetic content'; TikTok bật nhãn 'AI-generated content'."
                           if used_flow else ""),
-        "hashtags": s["hashtags"],
+        "hashtags": (lambda hs: [h for i, h in enumerate(hs)  # hashtag ngắn, dễ đọc (3 cái đầu hiện trên tiêu đề)
+                                 if len(h) <= 25 and h.lower() not in [x.lower() for x in hs[:i]]][:5])(
+            (sj.get("hashtags") or []) + list(s["hashtags"])),
+        "tags": sj.get("tags") or [],
+        "playlist": sj.get("playlist") or "",
         "status": "CHỜ DUYỆT - chưa đăng",
         "video": f"{job.name}.mp4",
         "format": s.get("format", "short"),
@@ -973,6 +996,13 @@ def stage_meta(job: Path, args) -> None:
     if (job / "qa.json").exists():
         q = json.loads((job / "qa.json").read_text(encoding="utf-8"))
         meta["qa"] = {"summary": q.get("summary", ""), "file": "qa.md"}
+    if old.get("seo_title_choice"):
+        meta["seo_title_choice"] = old["seo_title_choice"]
+    if sj:
+        import seo
+
+        meta["seo"] = {"keyword": sj.get("primary_keyword"), "titles": titles,
+                       "score": seo.audit(meta, job)["score"]}
     if old.get("approval"):  # dựng lại sau khi sửa: về "chờ duyệt", giữ lịch sử ghi chú
         meta["approval"] = {"status": "pending", "history": old["approval"].get("history", [])}
     cat = T.get(T.job_category(job))
@@ -1003,7 +1033,8 @@ def stage_publish(job: Path, args) -> None:
 
 
 FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "qa": stage_qa, "compose": stage_compose,
-         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "kit": stage_kit, "meta": stage_meta,
+         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "kit": stage_kit, "seo": stage_seo,
+         "meta": stage_meta,
          "publish": stage_publish}
 
 
@@ -1059,7 +1090,7 @@ def pid_alive(pid: int) -> bool:
 
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
-           "video_model", "no_review", "no_qa", "no_kit", "no_music", "music_volume", "images", "no_flow", "flow", "max_credits",
+           "video_model", "no_review", "no_qa", "no_kit", "no_seo", "no_music", "music_volume", "images", "no_flow", "flow", "max_credits",
            "style", "transition"]
 
 
@@ -1104,6 +1135,7 @@ def main() -> None:
     ap.add_argument("--video-model", default="Veo 3.1 - Lite", help="model clip Flow (Veo 3.1 - Lite: 10 credit/8s)")
     ap.add_argument("--workers", default="auto", help="số luồng render; >1 nhanh hơn nhưng lưu tạm mọi khung hình (~2,3 GB mỗi phút 1080p) nên cần nhiều ổ trống")
     ap.add_argument("--no-review", action="store_true", help="bỏ bước biên tập/kiểm chứng bằng Claude")
+    ap.add_argument("--no-seo", action="store_true", help="bỏ bước SEO (từ khóa, tiêu đề, tags)")
     ap.add_argument("--no-kit", action="store_true", help="bỏ bộ kiếm tiền (bình luận ghim, PDF, affiliate)")
     ap.add_argument("--parent", help="(nội bộ) slug video dài gốc khi đây là Short cắt từ nó")
     ap.add_argument("--no-qa", action="store_true", help="bỏ bước Claude kiểm tra ảnh/clip AI")

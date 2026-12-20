@@ -33,8 +33,9 @@ check    hyperframes check (vùng an toàn, tương phản)
 render   Docker -> MP4 1080p
 thumb    thumbnail 1280x720 (ảnh Flow + chữ lớn + logo)
 kit      link affiliate của chủ kênh khớp nội dung, bình luận ghim, bài cộng đồng, PDF quà tặng (video dài)
+seo      từ khóa từ gợi ý tìm kiếm YouTube + đối thủ -> 3 tiêu đề, 2 câu đầu mô tả, tags, hashtag, danh sách phát
 meta     tiêu đề, mô tả có mốc chương, nguồn tham khảo, miễn trừ, khai báo AI, link video gốc (Shorts)
-publish  (tùy chọn) đăng YouTube riêng tư, đúng kênh của chủ đề chính, đặt thumbnail
+publish  (tùy chọn) đăng YouTube riêng tư, đúng kênh của chủ đề chính, đặt thumbnail, phụ đề .srt, danh sách phát
   ▼
 Hộp duyệt  người duyệt tích checklist -> tải lên riêng tư + hẹn giờ công khai theo lịch kênh; hoặc "Yêu cầu sửa"
 Hàng đợi   batch.py chạy qua đêm nhiều ý tưởng (+3 Shorts mỗi video dài); tự cập nhật bài học số liệu mỗi tuần
