@@ -67,7 +67,9 @@ hoặc tăng RAM cho Docker (WSL 2: khóa `memory=` trong `%UserProfile%\.wslcon
 tự động (4), Shorts dẫn về video gốc (5), vòng phản hồi số liệu (6), affiliate có kiểm soát + PDF quà tặng (9, 10).
 Thêm sau đó: SEO + danh sách phát (8), 3 thumbnail (7), âm thanh chuẩn, nhiều câu mở đầu, thẻ đồ họa thông tin, bản xem
 nhanh, kiểm chứng nguồn, bình luận, bảng chi phí, chống lặp, Facebook Page.
-Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), tiếng Anh (11), TikTok (12), ảnh tham chiếu nhân vật trong Flow
+Thêm ngày 20/12: vận hành tin cậy (kiểm tra trước giờ chạy, Flow lỗi thì dùng hình vẽ, thử lại bước hỏng, báo điện
+thoại, sao lưu), lịch nội dung theo series và mùa vụ (chạy tự động mỗi đêm), bản tiếng Anh cho kênh quốc tế (11).
+Còn lại: nhạc nền (3, cần bạn bỏ file nhạc vào `music/`), TikTok (12), ảnh tham chiếu nhân vật trong Flow
 (giữ mặt nhân vật giống hệt giữa các video, hiện mới cố định bằng mô tả chữ), render nhanh hơn (Docker cần thêm RAM).
 
 ### Ưu tiên 1: tự động hóa thật sự và tăng tính "authentic"

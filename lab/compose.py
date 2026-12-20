@@ -38,16 +38,19 @@ def esc(s: str) -> str:
 
 
 # ---------------------------------------------------------------- thẻ đồ họa thông tin
-def card_html(i: int, c: dict, s: float, md: float, track: int, z: int) -> str:
+def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi") -> str:
+    from i18n import t as tr
+
     t = c["type"]
     title = f'<div class="ctl">{esc(c.get("title", ""))}</div>' if c.get("title") else ""
     if t == "compare":
         col = lambda cls, head, xs, mark: (f'<div class="ccol {cls}"><div class="chd">{mark} {head}</div>'  # noqa: E731
                                            + "".join(f'<div class="cit" id="a{i}x{cls}{k}">{esc(x)}</div>' for k, x in enumerate(xs))
                                            + "</div>")
-        inner = f'<div class="ccmp">{col("do", "Nên", c["do"], "✓")}{col("dont", "Tránh", c["dont"], "✕")}</div>'
+        inner = (f'<div class="ccmp">{col("do", tr(lang, "do"), c["do"], "✓")}'
+                 f'{col("dont", tr(lang, "dont"), c["dont"], "✕")}</div>')
     elif t == "stat":
-        src = f'<div class="csrc">Nguồn: {esc(c["source"])}</div>' if c.get("source") else ""
+        src = f'<div class="csrc">{tr(lang, "source")}: {esc(c["source"])}</div>' if c.get("source") else ""
         inner = (f'<div class="cstat"><div class="cval" id="a{i}v">{esc(c["value"])}</div>'
                  f'<div class="clab" id="a{i}l">{esc(c.get("label", ""))}</div>{src}</div>')
     else:
@@ -219,7 +222,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         kind, src, inner = art_for(i, sc)
         z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
         if kind == "card":
-            html.append(card_html(i, sc["card"], s, md, track, 41))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+            html.append(card_html(i, sc["card"], s, md, track, 41, script.get("lang", "vi")))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
             js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
             if not last:
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
@@ -284,7 +287,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             chap_no += 1
             cd = round(min(3.6, max(1.6, (nxt if not last else total) - s - 0.3)), 3)
             html.append(f'<div id="ch{i}" class="chap clip" data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
-                        f'<span class="cn">PHẦN {chap_no}</span><span class="ctitle">{esc(chap)}</span></div>')
+                        f'<span class="cn">{__import__("i18n").t(script.get("lang", "vi"), "part")} {chap_no}</span><span class="ctitle">{esc(chap)}</span></div>')
             js.append(f"tl.fromTo('#ch{i}', {{xPercent:-115, opacity:0}}, {{xPercent:0, opacity:1, duration:0.6, "
                       f"ease:'power3.out'}}, {s + 0.2:.3f});")
             js.append(f"tl.fromTo('#ch{i} .ctitle', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.5, ease:'power2.out'}}, "
@@ -364,7 +367,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
     if brand.get("html"):
         body.append(brand["html"].replace("__TOTAL__", f"{total}"))
     if uses_media:
-        label = "Hình ảnh minh họa tạo bằng AI" if script.get("lang", getattr(args, "lang", "vi")) == "vi" else "AI-generated visuals"
+        label = __import__("i18n").t(script.get("lang", getattr(args, "lang", "vi")), "ai_label")
         body.append(f'<div id="ailabel" class="clip" data-start="0" data-duration="{total}" data-track-index="7">{label}</div>')
     html = body + html
 

@@ -61,7 +61,7 @@ def inbox(cat: str | None) -> list[tuple[str, str]]:
 def checklist(job: Path) -> list[str]:
     """Các mục '- [ ] ...' trong review.md (biên tập) và qa.md (kiểm tra hình)."""
     items: list[str] = []
-    for name in ("review.md", "qa.md", "sources.md", "dup.md"):
+    for name in ("flow-issue.md", "localize.md", "review.md", "qa.md", "sources.md", "dup.md"):
         f = job / name
         if f.exists():
             for line in f.read_text(encoding="utf-8").splitlines():
@@ -107,6 +107,23 @@ def free_slots(cat: str, n: int = 6, now: datetime | None = None) -> list[str]:
     return out
 
 
+def planned_slot(job: Path, cat: str) -> str | None:
+    """Khung giờ đã định trong lịch nội dung (nếu còn trống và chưa qua)."""
+    jf = job / "job.json"
+    p = (json.loads(jf.read_text(encoding="utf-8")).get("plan") or {}) if jf.exists() else {}
+    s = p.get("slot")
+    if not s:
+        return None
+    try:
+        when = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if when - datetime.now(when.tzinfo) < timedelta(hours=2):
+        return None
+    mine = {(meta_of(job).get("approval") or {}).get("slot", "")[:16]}
+    return s if s[:16] not in (taken_slots(cat) - mine) else None
+
+
 def slot_label(iso: str) -> str:
     d = datetime.fromisoformat(iso)
     return f"{DAYS_VI[d.weekday()]} {d:%d/%m %H:%M}"
@@ -124,7 +141,7 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
         return "⛔ Video chưa gắn chủ đề chính."
     meta = meta_of(job)
     prev = meta.get("approval") or {}
-    slot = slot or prev.get("slot") or (free_slots(cat, 1) or [None])[0]  # duyệt lại: giữ khung giờ cũ
+    slot = slot or prev.get("slot") or planned_slot(job, cat) or (free_slots(cat, 1) or [None])[0]  # duyệt lại: giữ giờ cũ
     busy = prev.get("finalizing")
     if busy and (datetime.now() - datetime.fromisoformat(busy)).total_seconds() > 4 * 3600:
         busy = None  # cờ cũ (máy tắt giữa chừng): cho render lại

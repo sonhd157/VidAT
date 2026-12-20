@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 import review_desk as R  # noqa: E402
+import ops  # noqa: E402
 JOBS = ROOT / "jobs"
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 BRAND_FILE = ROOT / "brand.json"
@@ -247,20 +248,24 @@ def yt_state(tid):
 
 
 # ---------------------------------------------------------------- chủ đề chính
+LANG_CHOICES = [("Tiếng Việt", "vi"), ("Tiếng Anh (kênh quốc tế)", "en")]
+
+
 def topic_form(tid):
     t = T.get(tid)
     if not t:
-        return "", "", "", None, "Nhập thông tin chủ đề mới rồi bấm **Lưu chủ đề**."
+        return "", "", "", None, "Nhập thông tin chủ đề mới rồi bấm **Lưu chủ đề**.", "vi"
     logo = t.get("logo") if t.get("logo") and Path(t["logo"]).exists() else None
     yt = t.get("youtube")
     st = f"Kênh YouTube: **{yt['channel_title']}**" if yt else "Chưa kết nối kênh YouTube."
     n = len(list_jobs(tid))
-    return t["name"], t.get("desc", ""), t.get("channel", ""), logo, f"{st} · {n} video"
+    return t["name"], t.get("desc", ""), t.get("channel", ""), logo, f"{st} · {n} video", t.get("lang", "vi")
 
 
-def topic_save(tid, name, desc, channel, logo):
+def topic_save(tid, name, desc, channel, logo, lang_code="vi"):
     try:
         t = T.upsert(name, desc, channel, logo, None if tid in (None, NEW_TOPIC) else tid)
+        t = T.update_fields(t["id"], lang=None if (lang_code or "vi") == "vi" else lang_code)
     except ValueError as e:
         return gr.update(), gr.update(), f"⛔ {e}"
     ch = [("➕ Thêm chủ đề mới", NEW_TOPIC), *topic_choices()]
@@ -315,6 +320,23 @@ def run_pipeline(cmd: list[str], slug: str):
         if "FlowNeedsUser" in line or "Chưa có profile Flow" in line or "CAPTCHA" in line:
             stage = "⚠ Flow cần bạn xử lý (tab Cài đặt)"
         yield ("\n".join(log[-400:]), f"⏳ {stage}…" if stage else "⏳ Đang chạy…", None, "", "", "", "")
+
+
+def en_topics():
+    return [(t["name"], t["id"]) for t in T.load() if t.get("lang") == "en"]
+
+
+def localize_video(slug, target):
+    if not slug:
+        yield ("Chọn một video trong danh sách.", "", *job_view(None))
+        return
+    if not target or not T.get(target):
+        yield ("", "⛔ Chọn kênh tiếng Anh (tạo một chủ đề chính, đặt Ngôn ngữ = Tiếng Anh ở tab Chủ đề chính).", *job_view(slug))
+        return
+    if R.state(R.JOBS / slug) not in ("đã duyệt", "đã đăng"):
+        yield ("", "⛔ Chỉ chuyển thể video tiếng Việt ĐÃ DUYỆT (tab Duyệt).", *job_view(slug))
+        return
+    yield from run_pipeline([str(PY), "-u", "localize.py", slug, "--category", target], f"{slug}-en")
 
 
 # ---------------------------------------------------------------- actions
@@ -391,10 +413,70 @@ def shutdown_app():
 
 
 def env_status():
-    d = "✅ Docker đang chạy" if docker_ok() else "⛔ Docker chưa chạy (mở Docker Desktop)"
-    c = "✅ Có Claude Code CLI" if shutil.which("claude") else "⛔ Không thấy lệnh `claude`"
-    f = "✅ Có profile Flow" if (ROOT / ".flow-profile").exists() else "⚠ Chưa đăng nhập Flow"
-    return f"{d}\n{c}\n{f}"
+    return ops.health_md(ops.health())
+
+
+def ops_health(cat, check_flow, fix):
+    yield "⏳ Đang kiểm tra" + (" (mở Flow kiểm tra đăng nhập, khoảng 30 giây)…" if check_flow else "…")
+    items = ops.health(cat if T.get(cat) else None, flow=bool(check_flow), fix=bool(fix), log=lambda m: None)
+    bad = ops.blocking(items)
+    head = "⛔ **Hàng đợi sẽ không chạy** khi còn mục ⛔ bên dưới." if bad else "✅ **Sẵn sàng chạy hàng đợi.**"
+    yield head + "\n\n" + ops.health_md(items)
+
+
+def ops_cfg_load():
+    c = ops.load_cfg()
+    n, t = c.get("ntfy") or {}, c.get("telegram") or {}
+    return n.get("server") or "https://ntfy.sh", n.get("topic", ""), t.get("token", ""), str(t.get("chat_id", ""))
+
+
+def ops_cfg_save(server, topic, tg_token, tg_chat):
+    c = ops.load_cfg()
+    topic, tg_token, tg_chat = (topic or "").strip(), (tg_token or "").strip(), (tg_chat or "").strip()
+    if topic and not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", topic):
+        return "⛔ Tên kênh ntfy chỉ gồm chữ, số, - và _, dài 6-64 ký tự."
+    if topic:
+        c["ntfy"] = {"server": (server or "https://ntfy.sh").strip().rstrip("/"), "topic": topic}
+    else:
+        c.pop("ntfy", None)
+    if tg_token and tg_chat:
+        c["telegram"] = {"token": tg_token, "chat_id": tg_chat}
+    else:
+        c.pop("telegram", None)
+    ops.save_cfg(c)
+    on = [k for k in ("ntfy", "telegram") if k in c]
+    return "✅ Đã lưu (`lab\\ops.json`, không đưa lên git). Đang bật: " + (", ".join(on) if on else "không kênh nào")
+
+
+def ops_test_notify(server, topic, tg_token, tg_chat):
+    msg = ops_cfg_save(server, topic, tg_token, tg_chat)
+    if msg.startswith("⛔"):
+        return msg
+    sent = ops.notify("Thử thông báo", "Nếu bạn đọc được dòng này trên điện thoại thì thông báo đã hoạt động.", "ok")
+    return ("✅ Đã gửi qua: " + ", ".join(sent)) if sent else \
+        "⚠ Chưa gửi được qua kênh nào (chưa cấu hình, hoặc lỗi mạng: xem Sự kiện gần đây)."
+
+
+def ops_events():
+    rows = ops.recent_events(25)
+    if not rows:
+        return "Chưa có sự kiện nào."
+    ic = {"error": "⛔", "warn": "⚠", "ok": "✅", "info": "ℹ"}
+    out = []
+    for r in reversed(rows):
+        p = r.split("\t")
+        if len(p) >= 3:
+            out.append(f"- `{p[0][5:16]}` {ic.get(p[1], '')} **{p[2]}** {p[3] if len(p) > 3 else ''}")
+    return "\n".join(out)
+
+
+def ops_backup():
+    try:
+        f = ops.backup()
+    except Exception as e:  # noqa: BLE001
+        return f"⛔ Sao lưu lỗi: {e}"
+    return (f"✅ Đã sao lưu `{f.relative_to(ROOT)}` (cấu hình chủ đề, lịch, bài học, trạng thái duyệt/đăng; không gồm "
+            f"token đăng nhập và video). Giữ 10 bản gần nhất.\n\nCác bản: " + ", ".join(ops.list_backups()[:5]))
 
 
 # ---------------------------------------------------------------- phân tích
@@ -466,7 +548,7 @@ def review_open(slug, cat):
     items = R.checklist(job)
     done = [x for x in meta.get("approval", {}).get("checked", []) if x in items]
     slots = R.free_slots(cat) if cat else []
-    cur = meta.get("approval", {}).get("slot")
+    cur = meta.get("approval", {}).get("slot") or (R.planned_slot(job, cat) if cat else None)
     if cur and cur not in slots:
         slots = [cur] + slots
     rv = meta.get("review", {})
@@ -672,6 +754,101 @@ def queue_stop():
     for lk in JOBS.glob(".lock-*"):
         lk.unlink(missing_ok=True)
     return "Đã dừng hàng đợi (video đang làm dở có thể chạy lại từ Thư viện)."
+
+
+# ---------------------------------------------------------------- lịch nội dung
+def task_name(cat: str) -> str:
+    return f"VidAT-lich-{cat}"
+
+
+def plan_view(cat):
+    import planner
+
+    if not T.get(cat):
+        return "Chọn chủ đề chính.", gr.update(choices=[], value=[])
+    plan = planner.load(cat)
+    if not plan:
+        return "Chưa có kế hoạch. Bấm **Lập kế hoạch**.", gr.update(choices=[], value=[])
+    ch = [(f"{R.slot_label(i['publish'])}: {i['topic'][:90]}", i["id"]) for i in plan["items"] if i["status"] == "planned"]
+    skipped = [i["id"] for i in plan["items"] if i["status"] == "skipped"]
+    return planner.to_md(plan), gr.update(choices=ch, value=[x for x in skipped if x in {c[1] for c in ch}])
+
+
+def plan_make(cat, weeks):
+    import planner
+
+    if not T.get(cat):
+        yield "⛔ Chọn chủ đề chính trước.", gr.update()
+        return
+    yield "⏳ Claude đang lập kế hoạch (1-3 phút)…", gr.update()
+    try:
+        planner.make(cat, int(weeks), log=lambda m: None)
+    except BaseException as e:  # noqa: BLE001
+        yield f"⛔ Lập kế hoạch lỗi: {e}", gr.update()
+        return
+    yield plan_view(cat)
+
+
+def plan_approve(cat, drop):
+    import planner
+
+    if not planner.load(cat):
+        return "⛔ Chưa có kế hoạch.", gr.update()
+    planner.approve(cat, drop or [])
+    md, upd = plan_view(cat)
+    return "✅ **Đã duyệt kế hoạch.** Hàng đợi chỉ làm các mục chưa bỏ, trước ngày đăng 2-4 ngày.\n\n" + md, upd
+
+
+def plan_run_now(cat):
+    import planner
+
+    if not planner.load(cat).get("approved"):
+        return "⛔ Duyệt kế hoạch trước."
+    if batch_running():
+        return "⛔ Đang có một hàng đợi chạy."
+    due = planner.due(cat)
+    if not due:
+        return "Không có video nào đến hạn sản xuất (các mục đăng trong khoảng 6 ngày tới)."
+    flags = NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([str(PY), "-u", "batch.py", "--from-plan", "--category", cat, "--max", "2", "--log-auto"], cwd=ROOT,
+                     env=ENV, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    return (f"✅ Bắt đầu sản xuất {min(2, len(due))} video đến hạn: " + "; ".join(i["topic"][:50] for i in due[:2])
+            + ". Xem tiến độ ở tab Phân tích, mục Hàng đợi.")
+
+
+def plan_task_status(cat):
+    if not T.get(cat):
+        return ""
+    r = subprocess.run(["schtasks", "/Query", "/TN", task_name(cat), "/FO", "LIST"], capture_output=True, text=True,
+                       creationflags=NOWIN, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return "Chạy tự động mỗi đêm: **đang tắt**."
+    nxt = re.search(r"Next Run Time:\s*(.+)", r.stdout)
+    return "Chạy tự động mỗi đêm: **đang bật**" + (f" (lần tới: {nxt.group(1).strip()})" if nxt else "") + "."
+
+
+def plan_task_on(cat, at):
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    at = (at or "").strip()
+    if not re.fullmatch(r"\d{2}:\d{2}", at):
+        return "⛔ Giờ dạng HH:MM, ví dụ 23:00."
+    pyw = ROOT / "venv" / "Scripts" / "pythonw.exe"
+    q = (lambda x: f'"{x}"' if " " in str(x) else str(x))  # đường dẫn không có dấu cách thì khỏi ngoặc kép
+    tr = f'{q(pyw)} {q(ROOT / "batch.py")} --from-plan --category {cat} --max 2 --log-auto'
+    r = subprocess.run(["schtasks", "/Create", "/TN", task_name(cat), "/TR", tr, "/SC", "DAILY", "/ST", at, "/F"],
+                       capture_output=True, text=True, creationflags=NOWIN, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return f"⛔ Không tạo được lịch Windows: {(r.stderr or r.stdout).strip()[:200]}"
+    return (f"✅ Đã bật: mỗi ngày {at} Windows Task Scheduler chạy hàng đợi từ lịch nội dung (tối đa 2 video/đêm, chỉ khi bạn "
+            "đang đăng nhập Windows và máy không tắt). " + plan_task_status(cat))
+
+
+def plan_task_off(cat):
+    r = subprocess.run(["schtasks", "/Delete", "/TN", task_name(cat), "/F"], capture_output=True, text=True,
+                       creationflags=NOWIN, encoding="utf-8", errors="replace")
+    return "✅ Đã tắt chạy tự động." if r.returncode == 0 else "Chạy tự động vốn đang tắt."
 
 
 # ---------------------------------------------------------------- số liệu kênh -> bài học
@@ -1091,6 +1268,9 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     with gr.Row():
                         yt_btn = gr.Button("Đăng lên kênh YouTube của chủ đề", variant="primary")
                     with gr.Row():
+                        en_cat = gr.Dropdown(choices=en_topics(), label="Kênh tiếng Anh", scale=2)
+                        en_btn = gr.Button("Tạo bản tiếng Anh", scale=1)
+                    with gr.Row():
                         from_stage = gr.Dropdown(list(STAGE_VI.values()), value="Dựng", label="Chạy lại từ bước")
                         redo = gr.Button("Chạy lại", variant="secondary")
                     gr.Markdown("*Đổi giọng → chạy lại từ **Giọng đọc**. Đổi logo → chạy lại từ **Dựng** (không tốn credit). Muốn tạo lại ảnh một cảnh: xóa "
@@ -1103,6 +1283,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             yt_btn.click(yt_publish, [jobs, yt_privacy, yt_when], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="youtube")
             jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
+            en_btn.click(localize_video, [jobs, en_cat], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
+                         concurrency_id="pipeline")
             open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
             redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
@@ -1149,6 +1331,37 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             q_stop.click(queue_stop, None, q_msg).then(queue_status, None, q_state)
             q_ref.click(queue_status, None, q_state)
             a_use.click(use_idea, [a_idea, a_old], [topic, tabs, fmt, minutes])
+
+        with gr.Tab("Lịch nội dung", id="plan"):
+            gr.Markdown("Claude lập **kế hoạch vài tuần** cho kênh đang chọn: series nhiều tập, video theo mùa/sự kiện, làm tiếp video "
+                        "thắng (khi có số liệu), câu hỏi người xem, ý tưởng ngách; mỗi khung giờ đăng một video. Bạn bỏ các mục "
+                        "không muốn rồi **Duyệt** một lần; hàng đợi tự sản xuất trước ngày đăng 2-4 ngày, sáng ra bạn duyệt video "
+                        "ở tab **Duyệt** (khung giờ đăng lấy theo kế hoạch).")
+            with gr.Row():
+                p_weeks = gr.Slider(2, 8, value=4, step=1, label="Số tuần", scale=2)
+                p_make = gr.Button("Lập kế hoạch", variant="primary", scale=1)
+                p_ref = gr.Button("Tải lại", scale=1)
+            p_drop = gr.CheckboxGroup(choices=[], label="Bỏ các mục này khi duyệt (chưa làm)")
+            with gr.Row():
+                p_ok = gr.Button("Duyệt kế hoạch", variant="primary")
+                p_now = gr.Button("Sản xuất ngay các video đến hạn")
+            p_msg = gr.Markdown()
+            with gr.Accordion("Chạy tự động mỗi đêm (Windows Task Scheduler)", open=False):
+                gr.Markdown("Mỗi đêm Windows tự chạy hàng đợi: lấy tối đa 2 video đến hạn trong kế hoạch đã duyệt. Trước khi chạy "
+                            "tool tự kiểm tra Docker/Claude/ổ trống/Flow; lỗi thì báo về điện thoại (tab Cài đặt). Cần máy bật và "
+                            "bạn đang đăng nhập Windows.")
+                with gr.Row():
+                    p_at = gr.Textbox(label="Giờ chạy (HH:MM)", value="23:00", scale=1)
+                    p_on = gr.Button("Bật", variant="primary", scale=1)
+                    p_off = gr.Button("Tắt", variant="stop", scale=1)
+                p_task = gr.Markdown()
+            p_view = gr.Markdown()
+            p_make.click(plan_make, [cat_sel, p_weeks], [p_view, p_drop], concurrency_id="analyze")
+            p_ref.click(plan_view, cat_sel, [p_view, p_drop]).then(plan_task_status, cat_sel, p_task)
+            p_ok.click(plan_approve, [cat_sel, p_drop], [p_view, p_drop])
+            p_now.click(plan_run_now, cat_sel, p_msg)
+            p_on.click(plan_task_on, [cat_sel, p_at], p_task)
+            p_off.click(plan_task_off, cat_sel, p_task)
 
         with gr.Tab("Bình luận", id="comments"):
             gr.Markdown("Đọc bình luận mới trên kênh của chủ đề chính đang chọn, Claude soạn sẵn trả lời. **Không gửi gì tự động**: "
@@ -1198,6 +1411,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     t_desc = gr.Textbox(label="Định hướng kênh (ngách, khán giả, giọng điệu)", lines=3,
                                         placeholder="Mẹo sức khỏe dễ áp dụng cho dân văn phòng 22-40 tuổi; giọng gần gũi, có căn cứ.")
                     t_channel = gr.Textbox(label="Tên kênh hiển thị trong video (logo chữ nếu không có ảnh)")
+                    t_lang = gr.Dropdown(LANG_CHOICES, value="vi", label="Ngôn ngữ của kênh (video, tiêu đề, mô tả)")
                 with gr.Column(scale=2):
                     t_logo = gr.Image(label="Logo của chủ đề (vuông)", type="filepath", height=200)
             with gr.Row():
@@ -1244,7 +1458,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 yt_conn = gr.Button("Kết nối kênh YouTube cho chủ đề này")
                 yt_chk = gr.Button("Kiểm tra kênh")
             yt_msg = gr.Markdown()
-            t_sel.change(topic_form, t_sel, [t_name, t_desc, t_channel, t_logo, t_msg])
+            t_sel.change(topic_form, t_sel, [t_name, t_desc, t_channel, t_logo, t_msg, t_lang])
             t_sel.change(schedule_view, t_sel, [s_days, s_time])
             s_save.click(schedule_save, [t_sel, s_days, s_time], t_msg)
             t_sel.change(insights_view, t_sel, i_md)
@@ -1254,7 +1468,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             id_latest.click(identity_from_latest, t_sel, id_cast)
             id_save.click(identity_save, [t_sel, id_cast, id_voice, id_consent], id_msg)
             i_go.click(insights_learn, t_sel, i_md, concurrency_id="youtube")
-            t_save.click(topic_save, [t_sel, t_name, t_desc, t_channel, t_logo], [t_sel, cat_sel, t_msg])
+            t_save.click(topic_save, [t_sel, t_name, t_desc, t_channel, t_logo, t_lang], [t_sel, cat_sel, t_msg])
             t_del.click(topic_delete, [t_sel, t_sure], [t_sel, cat_sel, t_msg])
             yt_secret.upload(yt_save_secret, yt_secret, yt_msg)
             yt_conn.click(yt_connect, t_sel, yt_msg, concurrency_id="youtube").then(
@@ -1293,10 +1507,42 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             login_btn.click(flow_login, None, flow_msg)
             check_btn.click(flow_check, None, flow_msg, concurrency_id="pipeline")
 
-            gr.Markdown("### Môi trường")
-            env_btn = gr.Button("Kiểm tra môi trường")
+            gr.Markdown("### Vận hành\nHàng đợi tự kiểm tra những mục này trước khi chạy (tự mở Docker Desktop nếu chưa chạy; "
+                        "Flow chưa đăng nhập thì video dùng hình vẽ thay vì hỏng cả lô).")
+            with gr.Row():
+                env_flow = gr.Checkbox(value=False, label="Kiểm tra cả đăng nhập Flow (mở Chrome ẩn, ~30 giây)")
+                env_fix = gr.Checkbox(value=True, label="Tự mở Docker Desktop nếu chưa chạy")
+                env_btn = gr.Button("Kiểm tra sức khỏe", variant="primary")
             env_msg = gr.Markdown()
-            env_btn.click(env_status, None, env_msg)
+            env_btn.click(ops_health, [cat_sel, env_flow, env_fix], env_msg)
+            with gr.Accordion("Báo về điện thoại (tùy chọn)", open=False):
+                gr.Markdown("Gửi **trạng thái ngắn** khi hàng đợi bắt đầu/xong/lỗi, Flow cần đăng nhập, ổ đầy. Không gửi nội dung "
+                            "video hay thông tin đăng nhập. Chọn một trong hai (hoặc cả hai):\n"
+                            "- **ntfy** (miễn phí, không cần tài khoản): cài app *ntfy* trên điện thoại, *Subscribe* đúng tên kênh "
+                            "bên dưới. Ai biết tên kênh đều đọc được tin, nên dùng tên khó đoán (nút *Tạo tên ngẫu nhiên*).\n"
+                            "- **Telegram**: tạo bot với @BotFather lấy token, nhắn cho bot một tin rồi lấy *chat id* của bạn.")
+                with gr.Row():
+                    o_server = gr.Textbox(label="Máy chủ ntfy", value="https://ntfy.sh", scale=2)
+                    o_topic = gr.Textbox(label="Tên kênh ntfy", scale=2)
+                    o_rand = gr.Button("Tạo tên ngẫu nhiên", scale=1)
+                with gr.Row():
+                    o_tg_token = gr.Textbox(label="Telegram bot token", type="password", scale=2)
+                    o_tg_chat = gr.Textbox(label="Telegram chat id", scale=1)
+                with gr.Row():
+                    o_save = gr.Button("Lưu")
+                    o_test = gr.Button("Gửi thử", variant="primary")
+                o_msg = gr.Markdown()
+                o_rand.click(lambda: ops.suggest_topic(), None, o_topic)
+                o_save.click(ops_cfg_save, [o_server, o_topic, o_tg_token, o_tg_chat], o_msg)
+                o_test.click(ops_test_notify, [o_server, o_topic, o_tg_token, o_tg_chat], o_msg)
+            with gr.Accordion("Sao lưu và sự kiện gần đây", open=False):
+                with gr.Row():
+                    o_backup = gr.Button("Sao lưu cấu hình ngay")
+                    o_ev = gr.Button("Xem sự kiện gần đây")
+                o_bmsg = gr.Markdown()
+                o_events = gr.Markdown()
+                o_backup.click(ops_backup, None, o_bmsg)
+                o_ev.click(ops_events, None, o_events)
 
             gr.Markdown("### Tắt app\nApp chạy ngầm (không có cửa sổ đen); nhật ký ở `lab\\app.log`. "
                         "Đang tạo video thì đợi xong rồi hãy tắt.")
@@ -1309,6 +1555,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
     demo.load(lambda: gr.update(choices=topic_choices()), None, cat_sel)
     demo.load(load_brand_ui, None, [channel, logo])
     demo.load(env_status, None, env_msg)
+    demo.load(plan_view, cat_sel, [p_view, p_drop])
+    demo.load(lambda: gr.update(choices=en_topics()), None, en_cat)
+    demo.load(plan_task_status, cat_sel, p_task)
+    cat_sel.change(plan_view, cat_sel, [p_view, p_drop])
+    cat_sel.change(plan_task_status, cat_sel, p_task)
+    demo.load(ops_cfg_load, None, [o_server, o_topic, o_tg_token, o_tg_chat])
     demo.load(inbox_update, cat_sel, [r_sel, r_count])
 
 

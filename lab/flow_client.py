@@ -277,6 +277,15 @@ class FlowSession:
         self.back_to_project()
         return out
 
+    def snapshot(self, out: Path) -> Path | None:
+        """Chụp màn hình Flow lúc lỗi (lưu trong job, chỉ trên máy bạn) để biết giao diện đổi ở đâu."""
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            self.page.screenshot(path=str(out))
+            return out
+        except Exception:  # noqa: BLE001
+            return None
+
     def credits_left(self) -> int | None:
         """Số credit Flow còn lại (đọc ở menu tài khoản)."""
         try:

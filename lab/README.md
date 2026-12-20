@@ -227,6 +227,62 @@ sách ý tưởng có chấm điểm. Báo cáo ở `analysis\niche-...\report.m
 
 Video lỗi được ghi lại và hàng đợi chạy tiếp. Sáng ra chỉ cần đọc `review.md`, xem video và đăng.
 
+## Vận hành tin cậy khi chạy qua đêm (`ops.py`)
+
+Trước mỗi hàng đợi, tool tự kiểm tra: Docker (chưa chạy thì tự mở Docker Desktop và chờ), image render, `claude`, giọng
+đọc, ổ trống (dưới 8 GB thì không chạy), đăng nhập Flow, kênh YouTube (nếu có đăng). Kiểm tra bằng tay ở tab **Cài đặt >
+Vận hành**, hoặc:
+
+```powershell
+.\venv\Scripts\python.exe ops.py health --category <id> --flow     # --fix: tự mở Docker Desktop
+.\venv\Scripts\python.exe ops.py backup                            # sao lưu cấu hình -> backups\ (giữ 10 bản)
+```
+
+- **Flow lỗi không làm hỏng cả lô:** chưa đăng nhập, CAPTCHA, hết lượt hay giao diện Flow đổi (không thấy nút) thì cảnh
+  đó dùng hình vẽ, video vẫn ra. Tool chụp màn hình Flow lúc lỗi vào `jobs\<video>\flow-debug\` và thêm một mục vào
+  checklist tab Duyệt (`flow-issue.md`). Các video sau trong cùng lô bỏ Flow luôn. Muốn dừng hẳn thay vì dùng hình vẽ:
+  `--strict-flow`.
+- **Video lỗi được thử lại một lần** từ đúng bước hỏng (ghi ở `job.json` > `last_error`), sau 2 phút.
+- **Báo về điện thoại (tùy chọn):** ntfy (miễn phí, không cần tài khoản; cài app ntfy rồi Subscribe đúng tên kênh) hoặc
+  bot Telegram của bạn. Cấu hình ở tab Cài đặt, lưu trong `ops.json` (không đưa lên git). Chỉ gửi trạng thái ngắn: bắt
+  đầu/xong/lỗi, Flow cần đăng nhập, ổ đầy. Mọi sự kiện luôn ghi vào `jobs\ops-events.log`.
+- **Sao lưu tự động** trước mỗi hàng đợi: `topics.json`, `brand.json`, thư mục `topics\` (lịch nội dung, bài học, nhân
+  vật, logo), trạng thái duyệt/đăng của từng video. KHÔNG gồm token đăng nhập (Flow, YouTube, Facebook) và video.
+
+## Lịch nội dung theo series và mùa vụ (`planner.py`)
+
+Tab **Lịch nội dung**: Claude lập kế hoạch vài tuần cho kênh đang chọn, mỗi khung giờ đăng một video:
+1-3 series nhiều tập nối tiếp, video theo mùa/sự kiện (đăng trước ngày lễ 3-10 ngày), "phần 2" của video làm tốt (khi có
+số liệu kênh), câu hỏi người xem (tab Bình luận), ý tưởng ngách. Mục gần giống video đã có được đánh dấu ⚠.
+
+1. Bấm **Lập kế hoạch**, đọc, tích các mục muốn bỏ, bấm **Duyệt kế hoạch** (một lần cho cả tháng).
+2. Hàng đợi lấy các mục sắp đến ngày đăng (sản xuất trước 2-4 ngày), tối đa 2 video mỗi lần:
+   bấm **Sản xuất ngay các video đến hạn**, hoặc bật **Chạy tự động mỗi đêm** (Windows Task Scheduler; cần máy bật và
+   bạn đang đăng nhập Windows; tắt bằng nút Tắt).
+3. Sáng ra duyệt ở tab Duyệt như thường; khung giờ đăng lấy sẵn theo kế hoạch.
+
+Video thuộc series: kịch bản biết là tập mấy, câu cuối mời xem tập sau; mô tả ghi tên series; danh sách phát = tên series.
+Ngày lễ âm lịch chỉ lấy từ bảng có sẵn trong `planner.py` (Tết 2027, 2028), không để Claude tự đoán ngày.
+
+```powershell
+.\venv\Scripts\python.exe planner.py make <id> --weeks 4
+.\venv\Scripts\python.exe planner.py approve <id>
+.\venv\Scripts\python.exe batch.py --from-plan --category <id> --max 2
+```
+
+## Bản tiếng Anh cho kênh quốc tế (`localize.py`)
+
+1. Tạo một chủ đề chính mới, đặt **Ngôn ngữ của kênh = Tiếng Anh**, kết nối kênh YouTube tiếng Anh riêng. Giờ đăng tính
+   theo giờ Việt Nam: muốn ra khoảng 18:00 giờ miền Đông nước Mỹ thì đặt 06:00.
+2. Ở **Thư viện**, chọn video tiếng Việt ĐÃ DUYỆT, chọn kênh tiếng Anh, bấm **Tạo bản tiếng Anh**.
+3. Claude chuyển thể (không dịch từng chữ; đổi 115 thành số cấp cứu địa phương, bỏ tham chiếu chỉ có ở Việt Nam; giữ mọi
+   khẳng định sức khỏe đã kiểm chứng), dùng lại ảnh/clip Flow của bản gốc (không tốn thêm credit), giọng Anh Edge (lỗi
+   thì Kokoro offline), biên tập lại bằng tiếng Anh, SEO/nguồn/bình luận ghim/PDF bằng tiếng Anh.
+4. Video mới `jobs\<slug>-en` vào tab Duyệt của kênh tiếng Anh, kèm danh sách chỗ đã đổi (`localize.md`, tiếng Việt).
+
+Kênh tiếng Anh cũng lập được lịch nội dung (mùa vụ và ngày lễ Mỹ/Anh: Mother's Day, Thanksgiving, Grandparents Day...).
+Thị trường tiếng Anh cạnh tranh hơn và YouTube xem xét nội dung sức khỏe kỹ hơn: bạn cần tự nghe/đọc duyệt bản tiếng Anh.
+
 ## Phân tích kênh / website
 
 ```powershell

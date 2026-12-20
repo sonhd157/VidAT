@@ -4,17 +4,26 @@ Nguồn chủ đề:
   - file .txt: mỗi dòng một chủ đề (dòng bắt đầu bằng # bị bỏ qua)
   - báo cáo ngách/phân tích: --from-report analysis/<thư mục> --pick 1,3,5 (số thứ tự ý tưởng trong report.md)
 
+  - lịch nội dung đã duyệt: --from-plan (lấy các mục sắp đến ngày đăng, xem planner.py)
+
 Ví dụ:
   python batch.py topics.txt --category song-khoe-song-an -- --format long --minutes 8
   python batch.py --from-report analysis/niche-... --pick 1,2,4 --category song-khoe-song-an -- --format long
+  python batch.py --from-plan --category song-khoe-song-an --max 2 --log-auto     # Task Scheduler chạy mỗi đêm
 
 Mọi tham số sau dấu -- được chuyển nguyên cho pipeline.py. Video lỗi được ghi lại, hàng đợi chạy tiếp video sau.
 Không đăng gì trừ khi bạn tự thêm --upload youtube (mặc định riêng tư).
+
+Vận hành tin cậy (ops.py):
+  - trước khi chạy: kiểm tra Docker (tự mở Docker Desktop), Claude, ổ trống, đăng nhập Flow; sao lưu cấu hình
+  - Flow cần đăng nhập/hết lượt: các video sau dùng hình vẽ, nhắc trong tab Duyệt (không hỏng cả lô)
+  - video lỗi: chạy lại một lần từ đúng bước hỏng; báo về điện thoại khi xong/lỗi (nếu đã cấu hình ops.json)
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -66,7 +75,48 @@ def wait_until(hhmm: str) -> None:
     time.sleep((at - now).total_seconds())
 
 
+def job_state(slug: str) -> dict:
+    f = ROOT / "jobs" / slug / "job.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+OUT = {"env": {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}}  # --log-auto thêm stdout/stderr -> file nhật ký
+
+
+def run_one(t: str, slug: str, category: str, args: list[str]) -> bool:
+    r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), t, "--slug", slug, "--category", category, *args], cwd=ROOT,
+                       **OUT)
+    if r.returncode == 0:
+        return True
+    err = job_state(slug).get("last_error") or {}
+    st = err.get("stage")
+    if not st:
+        return False
+    log(f"Lỗi ở bước '{st}': {err.get('msg', '')[:160]}. Thử lại một lần từ bước này sau 2 phút...")
+    time.sleep(120)
+    import ops
+
+    if st in ("check", "render") and not ops.start_docker(log=log):
+        log("Docker không lên được, bỏ qua lần thử lại")
+        return False
+    r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), "--slug", slug, "--category", category,
+                        "--from-stage", st, *args], cwd=ROOT, **OUT)
+    return r.returncode == 0
+
+
 def main() -> None:
+    try:
+        _main()
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001
+        import ops
+
+        ops.notify("Hàng đợi dừng vì lỗi", f"{type(e).__name__}: {str(e)[:200]}", "error")
+        raise
+
+
+def _main() -> None:
     argv = sys.argv[1:]
     extra: list[str] = []
     if "--" in argv:
@@ -81,9 +131,44 @@ def main() -> None:
     ap.add_argument("--allow-similar", action="store_true", help="vẫn làm chủ đề gần giống video đã có")
     ap.add_argument("--start-at", help="giờ bắt đầu HH:MM (vd 23:00) - chạy qua đêm")
     ap.add_argument("--topics-json", help="file JSON [{topic, args:[...]}] (giao diện dùng)")
+    ap.add_argument("--from-plan", action="store_true", help="lấy các mục đến hạn trong lịch nội dung đã duyệt")
+    ap.add_argument("--ahead", type=int, default=4, help="--from-plan: làm các video đăng trong N ngày tới (+2 ngày duyệt)")
+    ap.add_argument("--max", type=int, default=2, help="--from-plan: tối đa số video mỗi lần chạy")
+    ap.add_argument("--log-auto", action="store_true",
+                    help="ghi nhật ký vào jobs/batch-*.log và giữ khóa hàng đợi (dùng khi Task Scheduler chạy ngầm)")
     a = ap.parse_args(argv)
+    if a.log_auto:
+        lock = ROOT / "jobs" / ".batch.json"
+        if lock.exists():
+            try:
+                pid = json.loads(lock.read_text(encoding="utf-8")).get("pid", 0)
+                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if str(pid) in r.stdout:
+                    sys.exit("Đang có hàng đợi khác chạy")
+            except (ValueError, OSError):
+                pass
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        logf = (ROOT / "jobs" / f"batch-{stamp}.log").open("a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = logf
+        OUT.update(stdout=logf, stderr=subprocess.STDOUT)
+        lock.write_text(json.dumps({"pid": os.getpid(), "log": Path(logf.name).name, "count": a.max,
+                                    "category": a.category, "started": stamp, "auto": True}), encoding="utf-8")
+        import atexit
 
-    if a.topics_json:
+        atexit.register(lambda: lock.unlink(missing_ok=True))
+    plan_ids: dict[str, str] = {}
+
+    if a.from_plan:
+        import planner
+
+        items = planner.due(a.category, a.ahead)[:a.max]
+        if not items:
+            log("Lịch nội dung: không có video nào đến hạn (hoặc kế hoạch chưa duyệt).")
+            return
+        topics = [(i["topic"], planner.item_args(i)) for i in items]
+        plan_ids = {i["topic"]: i["id"] for i in items}
+    elif a.topics_json:
         topics = [(x["topic"], x.get("args", [])) for x in json.loads(Path(a.topics_json).read_text(encoding="utf-8"))]
     elif a.from_report:
         topics = topics_from_report(Path(a.from_report), [int(x) for x in a.pick.split(",") if x.strip().isdigit()])
@@ -98,7 +183,27 @@ def main() -> None:
     if a.start_at:
         wait_until(a.start_at)
     sys.path.insert(0, str(ROOT))
+    import ops
     import topics as T
+    from pipeline import slugify
+
+    log("Kiểm tra môi trường trước khi chạy...")
+    checks = ops.health(a.category, flow="--no-flow" not in extra, need_upload="--upload" in extra, fix=True, log=log)
+    for c in checks:
+        log(f"  {c['level']:5} {c['name']}: {c['msg']}")
+    bad = ops.blocking(checks)
+    if bad:
+        ops.notify("Hàng đợi KHÔNG chạy", "; ".join(f"{c['name']}: {c['msg']}" for c in bad), "error")
+        sys.exit("Môi trường chưa sẵn sàng: " + "; ".join(c["name"] for c in bad))
+    if "--no-flow" not in extra and not ops.flow_ok(checks):
+        extra.append("--no-flow")
+        ops.notify("Flow cần đăng nhập lại", "Hàng đợi vẫn chạy, video dùng hình vẽ. Đăng nhập Flow ở tab Cài đặt "
+                   "rồi chạy lại từ bước Ảnh/clip Flow.", "warn")
+    try:
+        log(f"Đã sao lưu cấu hình: {ops.backup().name}")
+    except Exception as e:  # noqa: BLE001
+        log(f"  sao lưu lỗi (bỏ qua): {e}")
+    ops.notify("Hàng đợi bắt đầu", f"{len(topics)} video, kênh {a.category}", "info")
 
     if (T.get(a.category) or {}).get("youtube"):
         import analytics
@@ -119,19 +224,49 @@ def main() -> None:
         if near and not a.allow_similar:
             log(f"BỎ QUA: gần giống video đã có '{near[0][1][:60]}' ({near[0][2]:.0%}). Dùng --allow-similar nếu vẫn muốn làm.")
             results.append({"topic": t, "ok": False, "skipped": "trùng", "similar": near[0][0], "minutes": 0})
+            if t in plan_ids:
+                import planner
+
+                planner.mark(a.category, plan_ids[t], "skipped")
             continue
+        gb = ops.free_gb(ROOT)
+        if gb < ops.MIN_FREE_GB:
+            ops.notify("Hàng đợi dừng: ổ đầy", f"Còn {gb:.1f} GB. Đã làm {i - 1}/{len(topics)} video.", "error")
+            log(f"DỪNG: ổ chỉ còn {gb:.1f} GB")
+            break
+        if not ops.docker_ok():
+            ops.start_docker(log=log)
         t0 = time.time()
         own = [] if "--format" in extra else own  # tham số chung sau -- được ưu tiên
-        r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), t, "--category", a.category, *own, *extra], cwd=ROOT)
-        ok = r.returncode == 0
-        results.append({"topic": t, "ok": ok, "minutes": round((time.time() - t0) / 60, 1)})
-        log(("XONG" if ok else f"LỖI (mã {r.returncode})") + f" sau {results[-1]['minutes']} phút")
+        slug = slugify(t)
+        if t in plan_ids:
+            import planner
+
+            planner.mark(a.category, plan_ids[t], "queued", slug)
+        ok = run_one(t, slug, a.category, [*own, *extra])
+        if t in plan_ids:
+            planner.mark(a.category, plan_ids[t], "made" if ok else "failed", slug)
+        st = job_state(slug)
+        results.append({"topic": t, "slug": slug, "ok": ok, "minutes": round((time.time() - t0) / 60, 1),
+                        "error": (st.get("last_error") or {}).get("msg") if not ok else None})
+        log(("XONG" if ok else "LỖI") + f" sau {results[-1]['minutes']} phút")
+        if not ok:
+            ops.notify(f"Video lỗi: {t[:60]}", f"Bước {(st.get('last_error') or {}).get('stage', '?')}: "
+                       f"{(results[-1]['error'] or '')[:160]}", "error")
+        fi = (st.get("flow_issue") or {}).get("kind")
+        if fi in ("needs_user", "quota") and "--no-flow" not in extra:
+            extra.append("--no-flow")
+            ops.notify("Flow " + ("cần đăng nhập/CAPTCHA" if fi == "needs_user" else "hết lượt hôm nay"),
+                       "Các video còn lại dùng hình vẽ; chạy lại từ bước Ảnh/clip Flow sau.", "warn")
         if i < len(topics):
             time.sleep(a.pause)
     out = ROOT / "jobs" / f"batch-{datetime.now():%Y%m%d-%H%M}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    log(f"Hết hàng đợi: {sum(r['ok'] for r in results)}/{len(results)} thành công -> {out.name}")
+    n_ok = sum(r["ok"] for r in results)
+    log(f"Hết hàng đợi: {n_ok}/{len(results)} thành công -> {out.name}")
+    ops.notify("Hàng đợi xong", f"{n_ok}/{len(results)} video thành công. Mở tab Duyệt để xem.",
+               "ok" if n_ok == len(results) else "warn")
     log("Việc của bạn: mở tab Duyệt, xem từng video, tích checklist rồi bấm Duyệt (tự xếp lịch đăng).")
 
 

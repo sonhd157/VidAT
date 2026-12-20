@@ -24,7 +24,7 @@ KIT_PROMPT = """Bạn hỗ trợ kênh YouTube "{channel}" ({desc}). Video: "{ti
 Lời đọc (tóm tắt theo cảnh):
 {body}
 
-Viết bằng tiếng Việt, đúng nội dung đã kiểm chứng ở trên (không thêm khẳng định y khoa mới), giọng ấm áp, tôn trọng:
+Viết bằng {lang_name}, đúng nội dung đã kiểm chứng ở trên (không thêm khẳng định y khoa mới), giọng ấm áp, tôn trọng:
 1) "pinned_comment": bình luận ghim 1-2 câu: một câu hỏi mời người xem kể trải nghiệm/góp ý (không xin like/sub kiểu
    rập khuôn).
 2) "community_post": bài đăng cộng đồng 2-4 câu giới thiệu video, có 1 câu hỏi bình chọn kèm 2-4 lựa chọn ngắn
@@ -52,14 +52,16 @@ def match_affiliates(script: dict, links: list[dict], limit: int = 5) -> list[di
     return out[:limit]
 
 
-def handout_html(h: dict, channel: str, logo: str | None) -> str:
+def handout_html(h: dict, channel: str, logo: str | None, lang: str = "vi") -> str:
+    from i18n import t as tr
+
     e = html.escape
     secs = "".join(
         f"<h2>{e(s.get('heading', ''))}</h2><ul>" + "".join(f"<li><span class='box'></span>{e(i)}</li>"
                                                             for i in s.get("items", [])) + "</ul>"
         for s in h.get("sections", []))
     lg = f"<img class='logo' src='{Path(logo).resolve().as_uri()}'>" if logo and Path(logo).exists() else ""
-    return f"""<!doctype html><html lang="vi"><meta charset="utf-8"><style>
+    return f"""<!doctype html><html lang="{lang}"><meta charset="utf-8"><style>
 @page {{ size: A4; margin: 14mm 16mm; }}
 body {{ font-family: 'Segoe UI', Arial, sans-serif; color:#1d2433; font-size: 15pt; line-height: 1.45; }}
 header {{ display:flex; align-items:center; gap:14px; border-bottom:3px solid #e8a33d; padding-bottom:8px; }}
@@ -72,7 +74,7 @@ ul {{ list-style:none; padding-left:0; margin:0; }} li {{ display:flex; gap:10px
 footer {{ margin-top: 12px; color:#6b7385; font-size: 10.5pt; }}
 </style><body><header>{lg}<div><h1>{e(h.get('title', ''))}</h1><div class="ch">{e(channel)}</div></div></header>
 <p class="intro">{e(h.get('intro', ''))}</p>{secs}<div class="note">{e(h.get('note', ''))}</div>
-<footer>Tài liệu tham khảo miễn phí từ kênh {e(channel)}. Nội dung có AI hỗ trợ biên soạn và đã được biên tập.</footer>
+<footer>{e(tr(lang, "handout_footer", ch=channel))}</footer>
 </body></html>"""
 
 
@@ -105,12 +107,14 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
     if not kit.get("pinned_comment") or (long and not kit.get("handout")):
         body = "\n".join(f"{k}. {sc['text'][:240]}" for k, sc in enumerate(script["scenes"], 1))[:9000]
         res = ask_claude(KIT_PROMPT.format(channel=cat.get("channel") or cat.get("name") or "của tôi",
-                                           desc=(cat.get("desc") or "")[:300], title=script.get("title", ""), body=body),
+                                           desc=(cat.get("desc") or "")[:300], title=script.get("title", ""), body=body,
+                                           lang_name=__import__("i18n").LANG_NAME.get(script.get("lang", "vi"), "tiếng Việt")),
                          timeout=900)
         kit.update({k: res.get(k) for k in ("pinned_comment", "community_post", "poll", "handout") if res.get(k)})
     if long and kit.get("handout") and not (job / "checklist.pdf").exists():
         try:
-            if make_pdf(handout_html(kit["handout"], cat.get("channel") or cat.get("name") or "", cat.get("logo")),
+            if make_pdf(handout_html(kit["handout"], cat.get("channel") or cat.get("name") or "", cat.get("logo"),
+                                     script.get("lang", "vi")),
                         job / "checklist.pdf"):
                 kit["pdf"] = "checklist.pdf"
                 log("  tài liệu in -> checklist.pdf (tự tải lên Google Drive/bài cộng đồng rồi dán link vào mô tả)")
@@ -124,10 +128,13 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
 
 def description_extras(job: Path, kit: dict, parent_url: str | None, parent_title: str | None) -> str:
     """Đoạn thêm vào cuối mô tả: link video gốc (Shorts), link affiliate của bạn + công khai."""
+    from i18n import job_lang, t as tr
+
+    lg = job_lang(job)
     parts = []
     if parent_url:
-        parts.append(f"▶ Xem video đầy đủ: {parent_title or ''} {parent_url}".replace("  ", " "))
+        parts.append(tr(lg, "full_video", title=parent_title or "", url=parent_url).replace("  ", " "))
     if kit.get("affiliate"):
-        parts.append("🛒 Sản phẩm nhắc trong video:\n" + "\n".join(f"- {a['name']}: {a['url']}" for a in kit["affiliate"])
-                     + "\n" + DISCLOSURE)
+        parts.append(tr(lg, "products") + "\n" + "\n".join(f"- {a['name']}: {a['url']}" for a in kit["affiliate"])
+                     + "\n" + tr(lg, "disclosure"))
     return "\n\n".join(parts)

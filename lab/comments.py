@@ -21,6 +21,8 @@ from analytics import published_jobs  # noqa: E402
 
 DRAFT_PROMPT = """Bạn là người quản lý cộng đồng của kênh YouTube "{channel}" ({audience}). Giọng: ấm áp, tôn trọng, ngắn gọn,
 xưng "kênh"/"mình", gọi người xem là "bác"/"anh chị"/"bạn" theo cách họ tự xưng. Video: "{title}".
+Trả lời bằng ĐÚNG ngôn ngữ người bình luận dùng (bình luận tiếng Anh thì trả lời tiếng Anh tự nhiên, xưng "we"); lý do/ghi
+chú cho người duyệt vẫn viết tiếng Việt.
 
 Bình luận chưa trả lời (id: nội dung):
 {comments}

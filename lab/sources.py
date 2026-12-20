@@ -20,7 +20,7 @@ from pathlib import Path
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"
 
-PROMPT = """Bạn kiểm chứng nội dung cho video YouTube tiếng Việt "{title}" (kênh {channel}).
+PROMPT = """Bạn kiểm chứng nội dung cho video YouTube {lang_name} "{title}" (kênh {channel}).
 Kịch bản (số cảnh: lời đọc):
 {script}
 
@@ -97,7 +97,7 @@ def verify(job: Path, cat: dict | None, *, log) -> dict | None:
     sugg = list(dict.fromkeys((script.get("review") or {}).get("sources", []) + script.get("sources", [])))
     log("Kiểm chứng nguồn: Claude tìm trang chính thức và đối chiếu khẳng định (1-4 phút)...")
     try:
-        res = _ask(PROMPT.format(title=script.get("title", ""), channel=(cat or {}).get("name", ""), script=text,
+        res = _ask(PROMPT.format(lang_name=__import__("i18n").LANG_NAME.get(script.get("lang", "vi"), "tiếng Việt"), title=script.get("title", ""), channel=(cat or {}).get("name", ""), script=text,
                                  sources="; ".join(sugg) or "(không có)"), job)
     except Exception as e:  # noqa: BLE001
         log(f"  chưa kiểm chứng được nguồn ({str(e)[:160]}); mô tả giữ tên nguồn như cũ")
@@ -150,4 +150,6 @@ def description_block(job: Path) -> str:
     srcs = json.loads(f.read_text(encoding="utf-8")).get("sources", [])[:6]
     if not srcs:
         return ""
-    return "Nguồn tham khảo:\n" + "\n".join(f"- {s['name']}: {s['url']}" for s in srcs)
+    from i18n import job_lang, t as tr
+
+    return tr(job_lang(job), "sources") + "\n" + "\n".join(f"- {s['name']}: {s['url']}" for s in srcs)

@@ -164,6 +164,8 @@ def optimize(job: Path, cat: dict | None, *, log, ask_claude, lessons: str = "")
         pf = job.parent / jj["parent"] / "seo.json"
         if pf.exists():
             playlist = json.loads(pf.read_text(encoding="utf-8")).get("playlist") or playlist
+    if (jj.get("plan") or {}).get("series"):  # video thuộc series trong lịch nội dung: danh sách phát = tên series
+        playlist = jj["plan"]["series"][:60]
     out = {"for_title": script.get("title"), "primary_keyword": str(res.get("primary_keyword", "")).strip(),
            "secondary_keywords": res.get("secondary_keywords", []), "titles": titles[:3],
            "description_intro": str(res.get("description_intro", "")).strip()[:300], "tags": tags,
