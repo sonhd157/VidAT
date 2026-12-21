@@ -1752,7 +1752,12 @@ khai. Ứng dụng ở trạng thái *Testing* thì phải kết nối lại sau
 
 
 # ---------------------------------------------------------------- UI
-CSS = "#log textarea { font-family: Consolas, monospace; font-size: 12px; }"
+CSS = """
+#log textarea { font-family: Consolas, monospace; font-size: 12px; }
+/* thanh tab chính (Tạo video / Duyệt / ...) dính ở đầu trang khi cuộn */
+.gradio-container { overflow: clip !important; }  /* overflow hidden của Gradio làm sticky không chạy */
+main > .column > .tabs > .tab-wrapper { position: sticky; top: 0; z-index: 100; background: var(--background-fill-primary); }
+"""
 
 with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
     gr.Markdown("## VidAT: tạo video ngắn tự động\nChủ đề → kịch bản (Claude) → giọng đọc → ảnh/clip Google Flow → MP4 (Shorts 9:16 hoặc video dài 16:9). "
