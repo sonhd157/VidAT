@@ -72,6 +72,18 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
   thêm kinetic, icons, quote, question, timeline, bars, keyword; `clean_card` chuyển từ pipeline sang compose).
 - Render: Docker không thấy ổ USB cắm sau khi Docker Desktop chạy -> `docker_sees` + dựng tạm `lab/.render-stage/`.
 
+### Cảnh code (21/12/2026): ĐÃ XONG, mới thử trên 2 job
+- `lab/explainer.py` + `lab/vendor/explainer-video/` (bản rút gọn MIT của `doorlessai/explainer-video`, xem `VENDOR.md`): cảnh
+  thiếu ảnh/clip do Claude viết thân hàm vẽ, lọc mã + chống bịa số (`check_code`) + `probe` + `readcheck`, render MP4 bằng Node/Chrome/
+  ffmpeg trên máy (KHÔNG Docker, không cài thêm; chỉ `playwright-core` trong `node_modules`, đã ignore). Gọi ở `stage_compose`
+  (`pipeline.py`), clip chép vào `assets/flow/scene-N.mp4`, cache `jobs/<video>/code3d/`; lỗi thì rơi về `motion.py`.
+- Công tắc theo kênh `flow`, `code3d` trong `topics.json` (`topics.media_switches`: Flow mặc định bật, cảnh code mặc định TẮT);
+  `remember_opts` cho video mới kế thừa, `--use-flow`/`--code3d` ép bật, `--no-flow`/`--no-code3d` ép tắt; app có ô cùng tên.
+- Tuyệt đối không mang theo quảng cáo/liên kết giới thiệu hay tên kênh/thương hiệu của repo gốc vào mã, lời nhắc, video, mô tả.
+- Chưa kiểm chứng: lời nhắc bố cục mới (vùng vẽ 20-76% chiều cao, tránh tiêu đề `big`/`chapter` của VidAT) chưa dựng lại trên video
+  thật; chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
+  (file nằm cố định trong `lab/`, không theo `VIDAT_DATA`): sao lưu trước.
+
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
 Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video; cảnh quay thật của
 người dùng vào thư viện kênh (hướng 3 khi Flow hết lượt) (xem STRATEGY.md).

@@ -1,0 +1,10 @@
+{
+  "name": "vidat-code3d-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Bộ dựng cảnh bằng code (Canvas) cho VidAT: runtime + render + readcheck. Chạy bằng Node, Chrome và ffmpeg có sẵn.",
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

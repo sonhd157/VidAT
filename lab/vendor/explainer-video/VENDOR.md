@@ -1,0 +1,14 @@
+# Bộ dựng cảnh code (vendor)
+
+Bản rút gọn của repo mã nguồn mở `doorlessai/explainer-video` (giấy phép MIT, xem `LICENSE`), commit `54a75ec`.
+
+Chỉ giữ phần cần để dựng cảnh: `core/runtime/*.js` (sân khấu Canvas, hàm vẽ, camera), `core/render/{render-video,
+browser,server,readcheck}.mjs`. Đã bỏ: toàn bộ 132 mẫu phong cách, tài liệu, README, SKILL.md, MCP server,
+bộ đọc giọng và mọi nội dung quảng cáo/liên kết giới thiệu. Đã đổi tên các chỗ nhắc tên kênh/thương hiệu trong
+chú thích mã (preset phụ đề `vox_paper` -> `archival_strip`).
+
+Sửa của VidAT: trình duyệt chặn mọi yêu cầu ra ngoài localhost (`context.route` trong render-video/readcheck/probe),
+bỏ `--no-sandbox` ngoài Linux, thêm `core/render/probe.mjs` (chạy thử cảnh để lấy lỗi JS thật).
+
+Chạy bằng Node + Chrome + ffmpeg có sẵn trên máy, không Docker. Cài một lần: `npm install` trong thư mục này
+(chỉ `playwright-core`, ~14 MB, không tải trình duyệt). Dùng qua `lab/explainer.py`; thử: `python explainer.py --selftest`.

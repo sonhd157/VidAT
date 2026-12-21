@@ -21,6 +21,7 @@ App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu 
   (từ bước biên tập và kiểm tra hình), chọn khung giờ rồi bấm **Duyệt & xếp lịch đăng**; hoặc ghi chú và bấm **Yêu cầu sửa**.
 - **Tạo video**: nhập chủ đề, bấm Tạo video, xem tiến trình; xong thì xem video và copy tiêu đề/mô tả/hashtag.
 - **Tùy chọn**: ngôn ngữ, số cảnh, ảnh Flow (0 credit), clip Flow cảnh mở đầu (~24 credit), giới hạn credit.
+- **Tùy chọn** có thêm hai công tắc nguồn hình **Dùng Google Flow** và **Cảnh code** (mặc định lấy từ kênh, xem mục "Cảnh code").
 - **Tùy chọn** còn có **phong cách phụ đề** và **kiểu chuyển cảnh** (xem mục "Phụ đề và hiệu ứng").
 - **Thư viện**: chọn video đã làm, bấm Mở; chạy lại từ một bước (ví dụ đổi logo → chạy lại từ "Dựng").
 - **Phân tích**: **Tìm ngách** (nhập vài chủ đề hạt giống) hoặc dán link kênh YouTube/TikTok/website → báo cáo +
@@ -71,6 +72,8 @@ Kết quả ở `jobs\<slug>\`: `<slug>.mp4`, `meta.json` (tiêu đề, mô tả
 | `--flow` | thêm clip video Flow cho cảnh hook (tốn credit) |
 | `--no-images` | không tạo ảnh nhân vật (cảnh dùng hình vẽ code) |
 | `--no-flow` | bỏ hẳn Flow, chỉ đồ họa code |
+| `--use-flow` | bật Flow dù kênh đang tắt (mặc định theo công tắc của kênh) |
+| `--code3d` / `--no-code3d` | bật / tắt cảnh code (explainer.py); không ghi thì theo công tắc của kênh |
 | `--max-credits N` | không bấm tạo nếu một mục tốn hơn N credit (mặc định 30) |
 | `--headless` | chạy Chrome của Flow ẩn (nên thử có cửa sổ trước) |
 | `--style S` | phụ đề: `karaoke` (mặc định), `pill`, `bold`, `minimal` |
@@ -328,6 +331,24 @@ Claude còn hạn mức nhưng Flow không tạo được ảnh (hết lượt t
   mẫu. Các ý hiện đúng lúc lời đọc nhắc tới; 4 kiểu nền xoay vòng. Lưu ở `script.json` (`scenes[i].mg`); sau này cảnh có
   ảnh/clip thì ảnh/clip được ưu tiên. Tắt: `--no-motion`. Chọn lại mẫu: `python -c "import motion,storage;
   motion.clear(storage.JOBS/'<slug>')"` rồi chạy lại từ **Dựng**.
+
+## Cảnh code và công tắc nguồn hình của kênh (`explainer.py`)
+Cảnh chưa có ảnh/clip (Flow hết lượt, tắt Flow, chờ quá hạn) có thể được **Claude viết mã vẽ hình hoạt họa** (biểu đồ, sơ đồ, đường
+chạy số liệu) thay vì thẻ chữ của `motion.py`. Chỉ dùng khi cảnh thiếu hình; ảnh/clip luôn được ưu tiên.
+- **Công tắc theo kênh** (tab Chủ đề chính → "Nguồn hình của kênh"): **Dùng Google Flow** (mặc định bật) và **Cảnh code**
+  (mặc định TẮT, vì mỗi video thêm khoảng 4-10 lượt Claude và 1-2 phút dựng mỗi cảnh). Lưu ở `topics.json` (`flow`, `code3d`).
+- **Khi tạo video** hai ô cùng tên ở **Tùy chọn** tự nhảy theo kênh đang chọn; đổi ở đó chỉ áp cho video đó. Hàng đợi/dòng lệnh
+  video mới cũng kế thừa từ kênh; `--use-flow`, `--code3d`, `--no-flow`, `--no-code3d` thắng công tắc kênh. Video đã có
+  giữ cài đặt cũ (lưu trong `job.json` `opts`).
+- **Cách chạy**: ở bước Dựng, một lần gọi Claude chọn cảnh đáng vẽ (tối đa `VIDAT_CODE3D_MAX`, mặc định 3), mỗi cảnh 1-3 lần
+  viết thân hàm `draw(t, st)`. Mã bị lọc (cấm mạng, DOM, `eval`, `Math.random`...), chữ số trên hình phải có trong lời đọc, rồi
+  chạy thử, `readcheck` (chữ tràn/chồng), render MP4 không tiếng bằng Chrome + ffmpeg trên máy (không Docker). Hỏng ở bước
+  nào thì cảnh đó dùng đồ họa chuyển động như cũ. Kết quả cache ở `jobs\<video>\code3d\`; xóa thư mục này để dựng lại.
+- **Giới hạn**: chạy bằng CPU, chậm; `readcheck` không bắt được chữ đè hình hay đè phụ đề nên cần mắt người duyệt; mã do Claude
+  viết chạy trong Chrome trên máy bạn (đã chặn mạng, nhưng yếu hơn cô lập bằng Docker).
+- **Cài một lần**: `cd vendor\explainer-video; npm install` (chỉ `playwright-core`, ~14 MB). Thử: `python explainer.py --selftest`.
+- **Nguồn và giấy phép**: `vendor/explainer-video/` là bản rút gọn của dự án mã nguồn mở MIT (giữ nguyên `LICENSE`), đã bỏ mẫu
+  phong cách, tài liệu và mọi nội dung quảng cáo; xem `VENDOR.md`. Không đưa tên kênh/thương hiệu gốc vào video.
 
 ## Tiến độ bật kiếm tiền (`growth.py`, tab Kiếm tiền)
 

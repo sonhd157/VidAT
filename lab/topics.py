@@ -103,6 +103,13 @@ def update_fields(tid: str, **fields) -> dict:
     return cur
 
 
+def media_switches(t: dict | None) -> dict:
+    """Công tắc nguồn hình của kênh: flow (ảnh/clip Google Flow, mặc định BẬT) và code3d (cảnh Claude vẽ bằng code,
+    explainer.py, mặc định TẮT vì tốn thêm lượt Claude). Video mới kế thừa hai giá trị này, tạo video có thể đổi riêng."""
+    t = t or {}
+    return {"flow": t.get("flow") is not False, "code3d": t.get("code3d") is True}
+
+
 DEFAULT_SCHEDULE = {"days": [1, 4], "time": "19:00", "tz": "+07:00"}  # thứ Ba, thứ Sáu 19:00 giờ Việt Nam
 
 

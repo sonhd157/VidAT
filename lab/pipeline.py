@@ -1092,6 +1092,15 @@ def stage_compose(job: Path, args) -> None:
                          if (q := proj / "assets" / "img" / f"scene-{i + 1}{e}").exists()), None)
         return flow_file, img_file
 
+    if not getattr(args, "no_code3d", False) and not getattr(args, "no_motion", False):
+        # cảnh thiếu hình mà sơ đồ/biểu đồ hoạt họa vẽ bằng code (explainer.py) rõ hơn thẻ chữ; lỗi thì để motion.py lo
+        try:
+            import explainer
+            explainer.make_scenes(job, proj, script, timing, lambda i: media_of(i)[0].exists() or media_of(i)[1] is not None,
+                                  C.XFADE, log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Cảnh code lỗi ({str(e)[:150]}), dùng đồ họa chuyển động")
+
     if not getattr(args, "no_motion", False):
         # cảnh không có ảnh/clip (Flow hết lượt, --no-flow...): đồ họa chuyển động thay hình tròn mặc định
         import motion
@@ -1627,7 +1636,7 @@ def pid_alive(pid: int) -> bool:
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
            "video_model", "no_review", "no_qa", "no_ads", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
-           "style", "transition"]
+           "style", "transition", "no_code3d"]
 
 
 def remember_opts(job: Path, args, ap) -> None:
@@ -1643,6 +1652,17 @@ def remember_opts(job: Path, args, ap) -> None:
     for k in PERSIST:
         if k in saved and getattr(args, k) == ap.get_default(k):
             setattr(args, k, saved[k])
+    # công tắc nguồn hình: video mới kế thừa từ kênh (topics.media_switches), job đã có tùy chọn giữ nguyên;
+    # --use-flow / --code3d (từ app hoặc dòng lệnh) luôn thắng
+    sw = T.media_switches(T.get(getattr(args, "category", None) or T.job_category(job)))
+    if "no_flow" not in saved and not args.no_flow and not sw["flow"]:
+        args.no_flow = True
+    if "no_code3d" not in saved and not args.no_code3d and not sw["code3d"]:
+        args.no_code3d = True
+    if args.use_flow:
+        args.no_flow = False
+    if args.code3d:
+        args.no_code3d = False
     if args.format == "long" and args.rate == "+0%" and __import__("groups").senior(T.get(getattr(args, "category", None) or T.job_category(job))):
         args.rate = "-10%"  # chỉ kênh khán giả lớn tuổi đọc chậm hơn
     d["opts"] = {k: getattr(args, k) for k in PERSIST}
@@ -1751,6 +1771,11 @@ def main() -> None:
                     help="(hàng đợi) Flow đang không dùng được: chờ hình thay vì gọi Flow")
     ap.add_argument("--no-motion", action="store_true", help="cảnh thiếu ảnh/clip dùng hình vẽ đơn giản thay đồ họa chuyển động (motion.py)")
     ap.add_argument("--no-library", action="store_true", help="không dùng lại ảnh/clip từ thư viện kênh (library.py)")
+    ap.add_argument("--no-code3d", action="store_true",
+                    help="cảnh thiếu hình không dựng bằng hình hoạt họa code (explainer.py), dùng thẻ đồ họa (motion.py)")
+    ap.add_argument("--code3d", action="store_true",
+                    help="bật cảnh code dù kênh đang tắt (mặc định theo công tắc của kênh, xem topics.media_switches)")
+    ap.add_argument("--use-flow", action="store_true", help="bật Flow dù kênh đang tắt (mặc định theo công tắc của kênh)")
     ap.add_argument("--shorts-after", action="store_true",
                     help="video dài: làm xong thì cắt thêm 3 Shorts dẫn về video gốc (shorts_from_long.py)")
     ap.add_argument("--category", help="id chủ đề chính (topics.py list); video chỉ đăng lên kênh của chủ đề này")
