@@ -47,22 +47,40 @@ class NeedSetup(RuntimeError):
 
 AUTH_SCOPES: list[str] | None = None  # auth --min: chỉ 2 quyền cốt lõi (đăng + đọc kênh) để tìm nguyên nhân lỗi 400
 AUTH_PROMPT = "select_account consent"
-BROWSER_FILE = Path(__file__).resolve().parent / "browser.txt"  # (tÃ¹y chá»n) Ä‘Æ°á»ng dáº«n trÃ¬nh duyá»‡t muá»‘n dÃ¹ng Ä‘á»ƒ cáº¥p quyá»n Google
+BROWSER_FILE = Path(__file__).resolve().parent / "browser.txt"  # (tùy chọn) trình duyệt/hồ sơ dùng để cấp quyền Google
 
 
-def _browser_name() -> str | None:
-    """TrÃ¬nh duyá»‡t má»Ÿ trang cáº¥p quyá»n Google. Máº·c Ä‘á»‹nh Chrome (kÃªnh YouTube thÆ°á»ng Ä‘Äƒng nháº­p á»Ÿ Ä‘Ã³) thay vÃ¬ trÃ¬nh duyá»‡t máº·c Ä‘á»‹nh
-    cá»§a Windows; ghi Ä‘Æ°á»ng dáº«n .exe vÃ o lab/browser.txt hoáº·c biáº¿n VIDAT_BROWSER Ä‘á»ƒ dÃ¹ng trÃ¬nh duyá»‡t khÃ¡c; 'default' = máº·c Ä‘á»‹nh."""
+def chrome_profiles() -> list[tuple[str, str, str]]:
+    """Các hồ sơ Chrome trên máy: (thư mục, tên hồ sơ, email đăng nhập)."""
+    f = Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/User Data/Local State"
+    try:
+        info = json.loads(f.read_text(encoding="utf-8"))["profile"]["info_cache"]
+    except Exception:  # noqa: BLE001
+        return []
+    return [(k, v.get("name", ""), v.get("user_name", "")) for k, v in info.items()]
+
+
+def _browser_name(tid: str | None = None) -> str | None:
+    """Trình duyệt mở trang cấp quyền Google. Mặc định Chrome (không dùng trình duyệt mặc định của Windows).
+    Chrome nhiều hồ sơ, chọn hồ sơ theo thứ tự: trường chrome_profile của chủ đề (vd "Profile 2") -> dòng "chrome:Profile 2"
+    trong lab/browser.txt (hoặc biến VIDAT_BROWSER) -> hồ sơ Chrome dùng gần nhất. Xem tên hồ sơ: youtube_upload.py profiles.
+    browser.txt cũng nhận đường dẫn .exe của trình duyệt khác, hoặc 'default' = trình duyệt mặc định của Windows."""
     import webbrowser
 
     want = os.environ.get("VIDAT_BROWSER") or (BROWSER_FILE.read_text(encoding="utf-8").strip() if BROWSER_FILE.exists() else "")
     if want.lower() == "default":
         return None
+    prof = ((T.get(tid) or {}).get("chrome_profile") or "").strip() if tid else ""
+    if want.lower().startswith("chrome:"):
+        prof, want = prof or want[7:].strip(), ""
     cands = [want] if want else [os.path.join(os.environ.get(k, ""), r"Google\Chrome\Application\chrome.exe")
                                  for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
     for c in cands:
         if c and os.path.exists(c):
-            webbrowser.register("vidat-auth", None, webbrowser.BackgroundBrowser(c))
+            cmd = [c] + ([f"--profile-directory={prof}"] if prof and "chrome" in os.path.basename(c).lower() else [])
+            webbrowser.register("vidat-auth", None, webbrowser.GenericBrowser(cmd))
+            if prof:
+                log(f"Mở Chrome hồ sơ '{prof}'")
             return "vidat-auth"
     return None
 
@@ -355,6 +373,7 @@ def main() -> None:
     au.add_argument("category")
     au.add_argument("--min", action="store_true", help="chỉ xin 2 quyền cốt lõi (đăng video, đọc kênh); dùng khi Google báo lỗi 400")
     au.add_argument("--no-browser", action="store_true", help="không tự mở trình duyệt, chỉ in link để bạn dán vào trình duyệt tự chọn")
+    sub.add_parser("profiles", help="liệt kê hồ sơ Chrome (để chọn chrome_profile)")
     sub.add_parser("status").add_argument("category")
     up = sub.add_parser("upload")
     up.add_argument("slug")
@@ -378,6 +397,9 @@ def main() -> None:
                 raise
             except Exception as e:  # noqa: BLE001  (hết 5 phút chờ, bị từ chối quyền...)
                 raise NeedSetup("Chưa kết nối được. " + explain(e))
+        elif a.cmd == "profiles":
+            for d, n, mail in chrome_profiles():
+                print(f"{d:12} {n}  {mail}")
         elif a.cmd == "status":
             _, cat, title = bound_service(a.category)
             log(f"Chủ đề '{cat['name']}' -> kênh {title}")
