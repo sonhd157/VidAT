@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -46,6 +47,26 @@ class NeedSetup(RuntimeError):
 
 AUTH_SCOPES: list[str] | None = None  # auth --min: chỉ 2 quyền cốt lõi (đăng + đọc kênh) để tìm nguyên nhân lỗi 400
 AUTH_PROMPT = "select_account consent"
+BROWSER_FILE = Path(__file__).resolve().parent / "browser.txt"  # (tÃ¹y chá»n) Ä‘Æ°á»ng dáº«n trÃ¬nh duyá»‡t muá»‘n dÃ¹ng Ä‘á»ƒ cáº¥p quyá»n Google
+
+
+def _browser_name() -> str | None:
+    """TrÃ¬nh duyá»‡t má»Ÿ trang cáº¥p quyá»n Google. Máº·c Ä‘á»‹nh Chrome (kÃªnh YouTube thÆ°á»ng Ä‘Äƒng nháº­p á»Ÿ Ä‘Ã³) thay vÃ¬ trÃ¬nh duyá»‡t máº·c Ä‘á»‹nh
+    cá»§a Windows; ghi Ä‘Æ°á»ng dáº«n .exe vÃ o lab/browser.txt hoáº·c biáº¿n VIDAT_BROWSER Ä‘á»ƒ dÃ¹ng trÃ¬nh duyá»‡t khÃ¡c; 'default' = máº·c Ä‘á»‹nh."""
+    import webbrowser
+
+    want = os.environ.get("VIDAT_BROWSER") or (BROWSER_FILE.read_text(encoding="utf-8").strip() if BROWSER_FILE.exists() else "")
+    if want.lower() == "default":
+        return None
+    cands = [want] if want else [os.path.join(os.environ.get(k, ""), r"Google\Chrome\Application\chrome.exe")
+                                 for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+    for c in cands:
+        if c and os.path.exists(c):
+            webbrowser.register("vidat-auth", None, webbrowser.BackgroundBrowser(c))
+            return "vidat-auth"
+    return None
+
+
 OPEN_BROWSER = True  # auth --no-browser: chỉ in link, bạn tự dán vào trình duyệt/cửa sổ ẩn danh bạn chọn
 
 

@@ -233,7 +233,7 @@ def yt_connect(tid):
         yield "⛔ Lưu chủ đề trước rồi mới kết nối kênh."
         return
     out = []
-    yield ("⏳ Trình duyệt sẽ mở trang Google: chọn **đúng tài khoản/kênh** cho chủ đề này, cho phép quyền đăng video. "
+    yield ("⏳ Chrome sẽ mở trang Google (không dùng trình duyệt mặc định; đổi bằng lab/browser.txt): chọn **đúng tài khoản/kênh** cho chủ đề này, cho phép quyền đăng video. "
            "Chờ tối đa 5 phút…")
     for line in stream([str(PY), "-u", "youtube_upload.py", "auth", tid]):
         if line.startswith("__EXIT__"):
