@@ -233,14 +233,19 @@ def yt_connect(tid):
         yield "⛔ Lưu chủ đề trước rồi mới kết nối kênh."
         return
     out = []
-    yield ("⏳ Chrome sẽ mở trang Google (nhiều hồ sơ Chrome: xem hướng dẫn chrome:&lt;hồ sơ&gt; trong lab/browser.txt): chọn **đúng tài khoản/kênh** cho chủ đề này, cho phép quyền đăng video. "
-           "Chờ tối đa 5 phút…")
-    for line in stream([str(PY), "-u", "youtube_upload.py", "auth", tid]):
+    yield "⏳ Đang chuẩn bị đường dẫn cấp quyền Google…"
+    # --no-browser: tool chỉ in link, giao diện hiện link bấm được -> mở ngay trong trình duyệt/hồ sơ bạn đang dùng tool
+    # (đúng Chrome đang đăng nhập kênh YouTube, không bật trình duyệt mặc định của Windows)
+    for line in stream([str(PY), "-u", "youtube_upload.py", "auth", tid, "--no-browser"]):
         if line.startswith("__EXIT__"):
             text = "\n".join(out)
             yield ("✅ " if "Đã kết nối kênh" in text else "⛔ ") + text[-1500:]
             return
         out.append(line)
+        m = re.search(r"https://accounts\.google\.com/\S+", line)
+        if m:
+            yield ("⏳ **[👉 Bấm vào đây để cấp quyền YouTube](" + m.group(0) + ")** (mở tab mới ngay trong trình duyệt này). "
+                   "Chọn **đúng tài khoản/kênh** cho chủ đề này, bấm Cho phép; trang sẽ báo \"Đã kết nối YouTube\". Chờ tối đa 5 phút…")
 
 
 def yt_state(tid):
