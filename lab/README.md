@@ -176,6 +176,14 @@ Bỏ bước này: `--no-seo`.
   đáy) → `thumbs/thumb-1..3.jpg`. Tab Duyệt chọn cái làm thumbnail chính; tải 2 cái còn lại vào **Test & Compare** trong
   YouTube Studio (API không hỗ trợ thử nghiệm này).
 
+### Tạo thumbnail riêng (`thumbmaker.py`, tab Duyệt)
+Mở mục **Tạo thumbnail riêng** trong tab Duyệt (hoặc `python thumbmaker.py <video> [--flow] [--note "..."]`). Claude nghĩ 3 ý tưởng
+(2-4 chữ, một con số lớn **có trong kịch bản**, hình nền), tool dựng 3 ảnh 1280x720 màu theo kênh, logo ở góc dưới-phải.
+Không tích Flow: nền đồ họa tự vẽ (đường giảm/tăng, tia sáng), không tốn lượt Flow, dùng được cả khi video làm không có ảnh.
+Tích Flow: 2 ý đầu có ảnh nền do Flow vẽ (không chữ, không mặt người thật); Flow lỗi/hết lượt thì dùng nền đồ họa.
+Kiểu 1 thành thumbnail chính (tải lên cùng video khi duyệt); đổi ở ô "Thumbnail chính". Đã có thumbnail riêng thì bước `thumb`
+của pipeline không ghi đè. Video đã đăng: chỉ lưu trên máy, đổi trên YouTube ở tab Tối ưu.
+
 ## Bản xem nhanh và kiểm chứng nguồn
 
 - **Bản xem nhanh:** tích "Render bản xem nhanh để duyệt" (hoặc `--preview`): render 12 khung/giây chất lượng nháp, nhanh

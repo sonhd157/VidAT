@@ -942,6 +942,29 @@ def review_approve(slug, cat, checked, slot, title, desc, tags, ytags=None):
     return msg, upd, count
 
 
+def thumb_make(slug, use_flow, note):
+    """Tùy chọn "Tạo thumbnail riêng": Claude nghĩ 3 ý tưởng, Flow (nếu tích) hoặc đồ họa code vẽ nền; kiểu 1 thành thumbnail chính."""
+    if not slug:
+        yield "", "Chọn video ở trên trước.", gr.update(), gr.update()
+        return
+    job = R.JOBS / slug
+    if R.meta_of(job).get("youtube", {}).get("id"):
+        yield "", ("Video này đã đăng: thumbnail mới chỉ lưu trên máy. Muốn đổi trên YouTube, dùng mục đổi tiêu đề/thumbnail "
+                   "ở tab Theo dõi."), gr.update(), gr.update()
+    cmd = [str(PY), "-u", "thumbmaker.py", slug] + (["--flow"] if use_flow else []) + (["--note", note.strip()] if (note or "").strip() else [])
+    log = []
+    for line in stream(cmd):
+        if line.startswith("__EXIT__"):
+            ok = line == "__EXIT__0"
+            th = job / "thumbnail.jpg"
+            yield "\n".join(log[-60:]), ("✅ Đã tạo 3 thumbnail riêng; kiểu 1 là thumbnail chính (đổi ở ô \"Thumbnail chính\")."
+                                         if ok else "❌ Tạo thumbnail lỗi, xem log."), \
+                (str(th) if ok and th.exists() else gr.update()), thumb_choices(slug)
+            return
+        log.append(line)
+        yield "\n".join(log[-60:]), "⏳ Đang tạo thumbnail…", gr.update(), gr.update()
+
+
 def review_fix(slug, note, cat):
     note = (note or "").strip()
     if not slug or len(note) < 5:
@@ -1813,6 +1836,14 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     with gr.Accordion("Độ thân thiện quảng cáo", open=True):
                         r_ads = gr.Markdown()
                         r_adsgo = gr.Button("Kiểm tra quảng cáo (tự sửa)", size="sm")
+                    with gr.Accordion("Tạo thumbnail riêng", open=False):
+                        gr.Markdown("Claude nghĩ 3 ý tưởng (chữ ngắn, con số lớn có trong video, hình nền). Không tích Flow: tool tự "
+                                    "vẽ nền bằng đồ họa theo màu kênh (nhanh, không tốn lượt). Tích Flow: 2 ý đầu có ảnh nền do Flow "
+                                    "vẽ (cần Chrome Flow đã đăng nhập, ảnh có hạn mức ngày), ý thứ 3 vẫn là đồ họa. Kiểu 1 thành "
+                                    "thumbnail chính và được tải lên cùng video khi duyệt; có thể đổi ở ô \"Thumbnail chính\".")
+                        r_tflow = gr.Checkbox(label="Dùng Flow vẽ ảnh nền", value=False)
+                        r_tnote = gr.Textbox(label="Ý muốn thêm (tùy chọn, vd: nhấn vào con số 25 năm, tông đỏ)")
+                        r_tmake = gr.Button("Tạo thumbnail riêng", size="sm", variant="secondary")
             r_check = gr.CheckboxGroup(choices=[], label="Checklist bắt buộc (biên tập + kiểm tra hình): tích khi đã tự kiểm")
             with gr.Row():
                 r_slot = gr.Dropdown(choices=[], label="Khung giờ công khai (theo lịch của kênh)", scale=2)
@@ -1838,6 +1869,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 seo_view, r_sel, [r_seo, r_topts, r_ytags])
             r_topts.input(lambda t: t, r_topts, r_title)
             r_tpick.input(thumb_pick, [r_sel, r_tpick], r_thumb)
+            r_tmake.click(thumb_make, [r_sel, r_tflow, r_tnote], [r_log, r_msg, r_thumb, r_tpick], concurrency_id="pipeline")
             r_sel.change(thumb_choices, r_sel, r_tpick)
             r_fb.click(fb_post, r_sel, r_msg, concurrency_id="youtube")
             r_web.click(web_post, r_sel, r_msg, concurrency_id="youtube")

@@ -1316,6 +1316,10 @@ def stage_thumb(job: Path, args) -> None:
         return
     imgs = {int(re.search(r"\d+", p.stem).group()): p for p in sorted((job / "img").glob("scene-*.jpg"))} \
         if (job / "img").exists() else {}
+    lf = job / "thumbs" / "list.json"
+    if lf.exists() and any(t.get("custom") for t in json.loads(lf.read_text(encoding="utf-8"))):
+        log("Đã có thumbnail riêng (tab Duyệt -> Tạo thumbnail riêng), giữ nguyên")
+        return
     first = job / "img" / "thumb.jpg"
     bg0 = first if first.exists() else (next(iter(imgs.values()), None))
     if not bg0:
