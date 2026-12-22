@@ -269,6 +269,67 @@ def plan(job: Path, script: dict, has_media, log=print, ask=None) -> int:
     return n
 
 
+OVER_TYPES = ("checklist", "steps", "compare", "stat", "timeline", "bars", "columns", "line", "icons")
+OVER_MAX = 0.2  # tối đa 1/5 số cảnh ảnh có đồ họa đè lên
+
+OVER_PROMPT = """Bạn dựng đồ họa thông tin ĐÈ LÊN ẢNH cho video {fmt}, ngôn ngữ "{lang}". Chủ đề: {title}
+
+Các cảnh có ảnh (số thứ tự, lời đọc):
+{scenes}
+
+CHỈ chọn cảnh mà người xem cần NHÌN THẤY thông tin mới nhớ được: con số, so sánh, danh sách, các bước. Cảnh kể chuyện,
+cảm xúc, chào hỏi thì để nguyên ảnh. Bảng phải có con số hoặc ít nhất 3 mục; chỉ 1-2 ý thì để nguyên ảnh. Chọn tối đa {limit} cảnh, không chọn hai cảnh liền nhau; không có cảnh đáng thì trả rỗng.
+Nội dung lấy từ đúng lời đọc của cảnh, không thêm ý, không thêm số liệu. Mẫu:
+- "checklist" / "steps": {{"title": "≤ 6 từ", "items": ["mỗi ý ≤ 7 từ", ...2-4]}}
+- "compare": {{"title": "≤ 6 từ", "do": ["≤ 3 ý nên"], "dont": ["≤ 3 ý tránh"]}}
+- "stat": {{"value": "con số có trong lời đọc", "label": "≤ 10 từ", "source": "nguồn nếu lời đọc nêu"}}
+- "icons": {{"title": "≤ 6 từ", "items": [{{"icon": "1 emoji", "label": "≤ 3 từ"}}, ...2-4]}}
+- "timeline": {{"title": "≤ 6 từ", "items": [{{"when": "≤ 12 ký tự", "what": "≤ 6 từ"}}, ...2-4]}}
+- "bars" / "columns": {{"title": "≤ 6 từ", "unit": "đơn vị", "items": [{{"label": "≤ 3 từ", "value": số}}, ...2-4]}} (chỉ khi lời đọc nêu từng số)
+- "line": {{"title": "≤ 6 từ", "unit": "$ hoặc %", "points": [{{"x": "mốc", "y": số}}, ...3-7]}}
+
+Chỉ trả JSON: {{"scenes": [{{"i": số thứ tự cảnh, "type": "...", ...các trường của mẫu}}]}}"""
+
+
+def worth(c: dict | None) -> bool:
+    """Đủ thông tin để đáng che ảnh: có con số, hoặc từ 3 mục trở lên."""
+    if not c:
+        return False
+    if c.get("type") in ("stat", "bars", "columns", "line"):
+        return True
+    return len(c.get("items", [])) + len(c.get("do", [])) + len(c.get("dont", [])) >= 3
+
+
+def plan_overlay(job: Path, script: dict, has_image, log=print, ask=None) -> int:
+    """Điền scenes[i]["ov"] cho vài cảnh ảnh giàu thông tin. Gọi Claude một lần, ghi vào script.json (không hỏi lại)."""
+    scenes = script.get("scenes", [])
+    todo = [i for i, sc in enumerate(scenes) if not sc.get("card") and has_image(i)]
+    if not todo or script.get("overlay_done"):
+        return 0
+    if ask is None:
+        from analyzer import ask_claude as ask
+    limit = max(1, round(len(todo) * OVER_MAX))
+    lines = "\n".join(f"{i + 1}. {_short(scenes[i].get('text'), 600)}" for i in todo)
+    res = ask(OVER_PROMPT.format(fmt="dài 16:9" if script.get("format") == "long" else "ngắn dọc 9:16",
+                                 lang=script.get("lang", "vi"), title=_short(script.get("title"), 120),
+                                 scenes=lines, limit=limit))
+    used: list[int] = []
+    for m in res.get("scenes", []) if isinstance(res, dict) else []:
+        try:
+            i = int(m.get("i")) - 1
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if len(used) >= limit or i not in todo or any(abs(i - u) <= 1 for u in used):
+            continue
+        if m.get("type") in OVER_TYPES and (c := clean(m, scenes[i].get("text", ""))) and worth(c):
+            scenes[i]["ov"] = c
+            used.append(i)
+    script["overlay_done"] = True
+    (job / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"Đồ họa đè lên ảnh: {len(used)} cảnh ({', '.join(str(i + 1) + ' ' + scenes[i]['ov']['type'] for i in sorted(used))})")
+    return len(used)
+
+
 def clear(job: Path) -> int:
     """Xóa mọi mẫu mg (để Claude chọn lại)."""
     f = job / "script.json"

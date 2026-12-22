@@ -1898,7 +1898,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                                   info="Mặc định theo kênh. Tắt: không gọi Flow, cảnh thiếu hình dùng đồ họa/cảnh code")
             code_on = gr.Checkbox(value=_sw0[1], label="Cảnh code (Claude vẽ hình hoạt họa)",
                                   info="Mặc định theo kênh. Bật: thêm khoảng 4-10 lượt Claude và 1-2 phút dựng mỗi cảnh")
-        code_style = gr.Dropdown(ST.choices(), value=_sw0[2], label="Phong cách hình (cảnh code)",
+        code_style = gr.Dropdown(ST.choices(), value=_sw0[2], label="Phong cách hình (ảnh Flow, đồ họa, cảnh code)",
                                  info="Mặc định theo kênh. Chỉ tác dụng khi bật Cảnh code; kiểu 3D dựng chậm hơn")
         code_style2 = gr.Dropdown(ST.choices2(), value=_sw0[3], label="Phong cách phụ (cho cảnh số liệu)",
                                   info="Chỉ cảnh mà trọng tâm là số liệu/phép tính dùng kiểu này, tối đa nửa video")
@@ -2432,7 +2432,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 with gr.Row():
                     ch_flow = gr.Checkbox(label="Dùng Google Flow", value=True)
                     ch_code = gr.Checkbox(label="Cảnh code (Claude vẽ)", value=False)
-                ch_style = gr.Dropdown(ST.choices(), value="auto", label="Phong cách hình (cảnh code) của kênh")
+                ch_style = gr.Dropdown(ST.choices(), value="auto", label="Phong cách hình của kênh (ảnh Flow, đồ họa, cảnh code)")
                 ch_style2 = gr.Dropdown(ST.choices2(), value="none", label="Phong cách phụ của kênh (cho cảnh số liệu)")
                 ch_sw_msg = gr.Markdown()
             with gr.Accordion("Thư viện ảnh/clip của kênh: dùng lại thay vì tạo mới bằng Flow", open=False):

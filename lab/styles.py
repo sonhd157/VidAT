@@ -6,6 +6,8 @@ Thêm phong cách: thêm một mục vào STYLES rồi chạy `explainer.py --ga
 """
 from __future__ import annotations
 
+import re
+
 AUTO = "auto"
 NONE = "none"  # không dùng phong cách phụ
 MAX_SECOND_RATIO = 0.5  # phong cách phụ (cảnh số liệu) không được chiếm quá nửa video
@@ -71,6 +73,46 @@ STYLES: dict[str, dict] = {
                  "vật thể trung tâm xoay chậm, đường quét sáng.",
                  fallback="Khung dây phát sáng kiểu hologram vẽ Canvas 2D (shadowBlur), cyan/tím."),
 }
+
+
+# Mô tả ảnh Flow theo phong cách 2D (kiểu 3D và "auto": giữ nguyên phong cách hình của kênh)
+FLOW = {
+    "finance": "Clean modern editorial illustration, dark navy background, soft glowing green and amber accents, precise flat shapes",
+    "flat": "Flat vector illustration, bright solid colors, no outlines, big rounded shapes, simple one-direction shadows",
+    "paper": "Hand-drawn ink sketch on cream notebook paper, slightly wobbly dark lines, light crayon and watercolor fills",
+    "chalk": "Chalk drawing on a dark green blackboard, white and pastel chalk strokes, visible chalk dust texture",
+    "whiteboard": "Whiteboard marker drawing on a clean white board, bold black lines with red, blue and green accents",
+    "blueprint": "Technical blueprint drawing, deep blue background, thin white and light blue line art, faint grid",
+    "collage": "Vintage paper collage, aged yellowed newsprint, torn paper cutouts, halftone print dots, dark brown ink, red thread accents, newsprint shown as blank texture with no readable text",
+    "neon": "Neon line art, glowing cyan, pink and violet strokes on a very dark background, perspective grid",
+    "watercolor": "Warm hand-painted storybook illustration, soft watercolor texture, gentle light, clean uncluttered composition",
+    "comic": "Pop art comic panel, thick black outlines, vivid flat colors, halftone dots",
+}
+LITE = ("paper", "whiteboard", "collage", "watercolor", "comic")  # nền đồ họa đè lên ảnh: sáng, chữ đậm
+
+
+# từ cho biết một vế đang tả chất liệu/ánh sáng (bỏ khi đổi phong cách); vế tả bối cảnh, bố cục thì giữ
+MEDIUM = re.compile(r"paint|illustrat|watercolou?r|sketch|drawing|render|photo|texture|film grain|lighting|light\b|tones?\b|"
+                    r"palette|oil|cinematic|style", re.I)
+
+
+def image_style(base: str, sid: str | None) -> str:
+    """Phong cách gửi cho Flow: theo phong cách đã chọn, vẫn giữ bối cảnh, bố cục và nhân vật của kênh (base)."""
+    want = FLOW.get(sid or "")
+    if not want or base.startswith(want):
+        return base
+    k = min((base.find(m) for m in ("Recurring", "No recurring") if m in base), default=len(base))
+    head, tail = base[:k], base[k:]
+    keep = [c.strip(" .") for c in re.split(r"[,.](?![^()]*\))", head) if c.strip(" .") and not MEDIUM.search(c)]
+    scene = (", ".join(keep) + ". ") if keep else ""
+    return f"{want}. {scene}{tail}".strip()
+
+
+def overlay_theme(sid: str | None) -> tuple[bool, str]:
+    """(nền sáng?, màu tấm phủ) cho đồ họa đè lên ảnh."""
+    if sid in LITE:
+        return True, STYLES[sid]["card"] or "#FBF5EC"
+    return False, "#070B1C"
 
 
 def get(sid: str | None) -> dict | None:

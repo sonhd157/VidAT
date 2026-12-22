@@ -223,7 +223,8 @@ def stage_script(job: Path, args) -> None:
             if cat.get("cast"):
                 prompt += ("\n\nBẢN SẮC HÌNH ẢNH CỐ ĐỊNH CỦA KÊNH (bắt buộc): dùng ĐÚNG phong cách và dàn nhân vật hư cấu dưới đây, "
                            "không tự đặt phong cách/nhân vật mới; mỗi image_prompt/flow_prompt gọi nhân vật bằng TÊN và giữ "
-                           "nguyên ngoại hình, trang phục đã mô tả. Trường \"style\" chép nguyên văn đoạn này:\n" + cat["cast"])
+                           "nguyên ngoại hình, trang phục đã mô tả. Trường \"style\" chép nguyên văn đoạn này:\n"
+                           + __import__("styles").image_style(cat["cast"], getattr(args, "code_style", None)))
             import dedupe
 
             have = dedupe.titles_for_prompt(cat["id"], job.name)
@@ -266,7 +267,9 @@ def stage_script(job: Path, args) -> None:
     data["visual"] = args.visual if args.format == "long" else ("image" if args.images else "svg")
     cat = T.get(args.category)
     if cat and cat.get("cast"):
-        data["style"] = cat["cast"]  # bản sắc hình cố định của kênh, không để mỗi video một kiểu
+        # bản sắc hình cố định của kênh (theo phong cách đã chọn), không để mỗi video một kiểu
+        data["style_base"] = cat["cast"]
+        data["style"] = __import__("styles").image_style(cat["cast"], getattr(args, "code_style", None))
     if not args.script and not getattr(args, "no_hook", False):
         improve_hook(data, cat)
     import dedupe
@@ -824,7 +827,12 @@ def _try_defer(job: Path, args, kind: str, msg: str) -> bool:
 # ---------------------------------------------------------------- stage 2b: media (Google Flow)
 def stage_media(job: Path, args) -> None:
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
-    style = script.get("style", "")
+    import styles as ST
+    base = script.get("style_base") or script.get("style", "")
+    style = ST.image_style(base, getattr(args, "code_style", None))  # ảnh Flow cùng phong cách đã chọn
+    if style != script.get("style", ""):  # ghi lại để kiểm tra ảnh, thumbnail, thư viện dùng cùng phong cách
+        script.update(style_base=base, style=style)
+        (job / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
     long = script.get("format") == "long"
     video_mode = script.get("visual") == "video"
     if not getattr(args, "no_library", False):  # dùng lại ảnh/clip đã duyệt của kênh trước khi gọi Flow
@@ -1115,11 +1123,29 @@ def stage_compose(job: Path, args) -> None:
         except Exception as e:  # noqa: BLE001
             log(f"Đồ họa chuyển động lỗi ({str(e)[:150]}), dùng hình vẽ")
 
+    overlay = not getattr(args, "no_overlay", False) and not getattr(args, "no_motion", False)
+    if overlay:  # vài cảnh nhiều thông tin: đồ họa đè lên chính ảnh của cảnh
+        import motion
+        try:
+            motion.plan_overlay(job, script, lambda i: media_of(i)[1] is not None and not media_of(i)[0].exists(), log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"Đồ họa đè lên ảnh lỗi ({str(e)[:150]}), giữ nguyên ảnh")
+
+    def backdrop(i):
+        """Ảnh nền cho đồ họa: của chính cảnh, không có thì cảnh gần nhất."""
+        for j in sorted(range(len(timing["scenes"])), key=lambda j: (abs(j - i), j)):
+            img = media_of(j)[1]
+            if img:
+                return f"assets/img/{img.name}"
+        return ""
+
     def art_for(i, sc):
         tm = timing["scenes"][i]
         if sc.get("card"):
-            return "card", "", ""
+            return "card", backdrop(i) if overlay else "", ""
         flow_file, img_file = media_of(i)
+        if overlay and motion.worth(sc.get("ov")) and img_file and not flow_file.exists():
+            return "card", f"assets/img/{img_file.name}", ""
         if sc.get("image_prompt") and not img_file and not flow_file.exists():
             flow_list.append(f"- Cảnh {i + 1} -> ảnh `img/scene-{i + 1}.png` (9:16): {script.get('style', '')} {sc['image_prompt']}".strip())
         if sc.get("flow_prompt") and not flow_file.exists():
@@ -1672,7 +1698,7 @@ def pid_alive(pid: int) -> bool:
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
            "video_model", "no_review", "no_qa", "no_ads", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
-           "style", "transition", "no_code3d", "code_style", "code_style2"]
+           "style", "transition", "no_code3d", "code_style", "code_style2", "no_overlay"]
 
 
 def remember_opts(job: Path, args, ap) -> None:
@@ -1829,6 +1855,7 @@ def main() -> None:
                     help="cảnh thiếu hình không dựng bằng hình hoạt họa code (explainer.py), dùng thẻ đồ họa (motion.py)")
     ap.add_argument("--code-style", choices=__import__("styles").ids(),
                     help="phong cách hình của cảnh code (styles.py); bỏ trống = theo kênh")
+    ap.add_argument("--no-overlay", action="store_true", help="không đè đồ họa số liệu/danh sách lên ảnh")
     ap.add_argument("--code-style2", choices=__import__("styles").ids() + ["none"],
                     help="phong cách phụ cho cảnh số liệu; none = không dùng; bỏ trống = theo kênh")
     ap.add_argument("--code3d", action="store_true",

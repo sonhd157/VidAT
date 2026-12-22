@@ -108,7 +108,7 @@ def _line_svg(i: int, c: dict, lang: str, long: bool) -> str:
 
 
 def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: str = "vi", lower: bool = False,
-              long: bool = True) -> str:
+              long: bool = True, back: str = "", theme: tuple[bool, str] = (False, "#070B1C")) -> str:
     """Thẻ đồ họa (card trong kịch bản) và cảnh đồ họa chuyển động (mg của motion.py) dùng chung khung này."""
     from i18n import t as tr
 
@@ -180,15 +180,20 @@ def card_html(i: int, c: dict, s: float, md: float, track: int, z: int, lang: st
     bg = f' bg{int(c.get("bg", 0)) % 4}'
     if lower:
         center += " lower"  # cảnh có thẻ chương ở trên: hạ khung thẻ xuống để không đè nhau
-    return (f'<div id="a{i}" class="bg card{bg} clip" style="z-index:{z};opacity:0" data-start="{s}" data-duration="{md}" '
-            f'data-track-index="{track}"><div class="cglow"></div><div class="cpanel{center}">{title}{inner}</div></div>')
+    under, look = "", ""
+    if back:  # đồ họa đè lên ảnh của cảnh: ảnh làm mờ + tấm phủ theo phong cách
+        bg += " over lite" if theme[0] else " over"
+        look = f";--panel:{theme[1]}"
+        under = f'<img class="cbg" id="a{i}bg" src="{back}" alt="" /><div class="cscrim"></div><div class="cfoot"></div>'
+    return (f'<div id="a{i}" class="bg card{bg} clip" style="z-index:{z};opacity:0{look}" data-start="{s}" data-duration="{md}" '
+            f'data-track-index="{track}">{under}<div class="cglow"></div><div class="cpanel{center}">{title}{inner}</div></div>')
 
 
 def _norm(w: str) -> str:
     return re.sub(r"[^\w]", "", w.lower())
 
 
-def _cue_times(texts: list[str], s: float, md: float, wt: list, text: str) -> list[float]:
+def _cue_times(texts: list[str], s: float, md: float, wt: list, text: str, hold: float = 0.0) -> list[float]:
     """Thời điểm hiện từng ý: ý nào có từ khớp lời đọc thì hiện đúng lúc đọc tới, còn lại chia đều trong 75% đầu cảnh."""
     words = [_norm(w) for w in text.split()]
     n = len(texts)
@@ -203,20 +208,26 @@ def _cue_times(texts: list[str], s: float, md: float, wt: list, text: str) -> li
                 if cand > last:
                     at = cand
                     break
-        at = max(at, last + 0.25)
+        at = max(at, last + 0.25, s + hold + 0.5 if hold else 0)
         at_list.append(at)
         last = at
     return at_list
 
 
-def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[str]:
+def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str, hold: float = 0.0) -> list[str]:
+    """hold: số giây để ảnh nền rõ nét trước khi bảng trượt vào (đồ họa đè lên ảnh của cảnh)."""
     t = c["type"]
+    t0 = s + hold  # lúc bảng bắt đầu hiện
     js = [f"tl.fromTo('#a{i} .cglow', {{scale:1, rotation:0}}, {{scale:1.15, rotation:8, duration:{md:.2f}, ease:'sine.inOut'}}, {s});"]
+    if hold:
+        js.append(f"tl.fromTo('#a{i}bg', {{filter:'blur(0px)'}}, {{filter:'blur(5px)', duration:0.6, ease:'sine.inOut'}}, {t0:.3f});")
+        js.append(f"tl.fromTo('#a{i} .cscrim', {{opacity:0}}, {{opacity:0.66, duration:0.6, ease:'sine.inOut'}}, {t0:.3f});")
+        js.append(f"tl.fromTo('#a{i} .cpanel', {{x:-80, opacity:0}}, {{x:0, opacity:1, duration:0.55, ease:'power3.out'}}, {t0 + 0.1:.3f});")
     if c.get("title"):
-        js.append(f"tl.fromTo('#a{i} .ctl', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power3.out'}}, {s + 0.15:.3f});")
+        js.append(f"tl.fromTo('#a{i} .ctl', {{y:30, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power3.out'}}, {t0 + 0.15:.3f});")
     if t == "stat":
-        js.append(f"tl.fromTo('#a{i}v', {{scale:0.4, opacity:0}}, {{scale:1, opacity:1, duration:0.6, ease:'back.out(1.7)'}}, {s + 0.4:.3f});")
-        js.append(f"tl.fromTo('#a{i}l', {{y:24, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power2.out'}}, {s + 0.9:.3f});")
+        js.append(f"tl.fromTo('#a{i}v', {{scale:0.4, opacity:0}}, {{scale:1, opacity:1, duration:0.6, ease:'back.out(1.7)'}}, {t0 + 0.4:.3f});")
+        js.append(f"tl.fromTo('#a{i}l', {{y:24, opacity:0}}, {{y:0, opacity:1, duration:0.45, ease:'power2.out'}}, {t0 + 0.9:.3f});")
         return js
     if t == "quote":
         js.append(f"tl.fromTo('#a{i}m', {{scale:2.2, opacity:0, rotation:-12}}, {{scale:1, opacity:1, rotation:0, duration:0.6, ease:'back.out(1.8)'}}, {s + 0.2:.3f});")
@@ -249,14 +260,14 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
     elif t == "timeline":
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = [x["what"] for x in c["items"]]
-        js.append(f"tl.fromTo('#a{i}u', {{scaleY:0}}, {{scaleY:1, duration:{min(1.6, md * 0.5):.2f}, ease:'power1.inOut'}}, {s + 0.3:.3f});")
+        js.append(f"tl.fromTo('#a{i}u', {{scaleY:0}}, {{scaleY:1, duration:{min(1.6, md * 0.5):.2f}, ease:'power1.inOut'}}, {t0 + 0.3:.3f});")
     elif t in ("bars", "columns"):
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = [x["label"] for x in c["items"]]
     elif t == "line":
         ids = [f"#a{i}r{k}" for k in range(len(c["points"]))]
         texts = [p["x"] for p in c["points"]]
-        at_list = _cue_times(texts, s, md, wt, text)
+        at_list = _cue_times(texts, s, md, wt, text, hold)
         for k in range(len(c["points"]) - 1):  # đoạn k vẽ từ điểm k tới điểm k+1
             a0, a1 = at_list[k], at_list[k + 1]
             js.append(f"tl.to('#a{i}s{k}', {{strokeDashoffset:0, duration:{max(0.6, min(2.2, a1 - a0)):.2f}, ease:'power1.inOut'}}, {a0 + 0.15:.3f});")
@@ -266,7 +277,7 @@ def card_js(i: int, c: dict, s: float, md: float, wt: list, text: str) -> list[s
     else:
         ids = [f"#a{i}r{k}" for k in range(len(c["items"]))]
         texts = c["items"]
-    for sel, at in zip(ids, _cue_times(texts, s, md, wt, text)):
+    for sel, at in zip(ids, _cue_times(texts, s, md, wt, text, hold)):
         if t == "kinetic":
             js.append(f"tl.fromTo('{sel} .kw', {{yPercent:120, opacity:0}}, {{yPercent:0, opacity:1, duration:0.4, ease:'power3.out', stagger:0.06}}, {at:.3f});")
             js.append(f"tl.fromTo('{sel} .em', {{scale:1}}, {{scale:1.12, duration:0.25, yoyo:true, repeat:1, ease:'power2.out'}}, {at + 0.45:.3f});")
@@ -380,6 +391,7 @@ def srt_time(t: float) -> str:
 
 
 def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, art_for, log) -> str:
+    import styles as ST
     style = getattr(args, "style", None) or "karaoke"
     if style not in STYLES:
         style = "karaoke"
@@ -409,14 +421,19 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         kind, src, inner = art_for(i, sc)
         z = 10  # cùng lớp: thứ tự DOM giữ cảnh sau đè cảnh trước; không bao giờ vượt lớp phụ đề/chương (40+)
         if kind == "card":
-            cd = sc.get("card") or sc.get("mg")
+            cd = sc.get("card") or sc.get("ov") or sc.get("mg")
+            uses_media = uses_media or bool(src)
             html.append(card_html(i, cd, s, md, track, 41, script.get("lang", "vi"),
-                                  lower=bool(long and i > 0 and (sc.get("chapter") or "").strip()), long=long))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+                                  lower=bool(long and i > 0 and (sc.get("chapter") or "").strip()), long=long, back=src,
+                                  theme=ST.overlay_theme(getattr(args, "code_style", None))))  # trên lớp tối (40), dưới phụ đề/tiêu đề (50)
+            if src:
+                js.append(f"tl.fromTo('#a{i}bg', {{scale:1.08}}, {{scale:1.16, duration:{md:.2f}, ease:'none'}}, {s});")
             js.append(f"tl.fromTo('#a{i}', {{opacity:0}}, {{opacity:1, duration:{XFADE}, ease:'sine.inOut'}}, {s - 0.05:.3f});")
             if not last:
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
+            hold = round(min(3.5, md * 0.4), 2) if src and not sc.get("card") else 0.0  # cho xem ảnh trước
             js.extend(card_js(i, cd, s, md, word_times(sc["text"].split(), job / "audio" / f"s{i}.mp3", tm["dur"]),
-                              sc["text"]))
+                              sc["text"], hold))
         elif kind in ("video", "img", "code"):
             uses_media = True
             tag = (f'<video id="a{i}" class="bg clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
@@ -681,6 +698,21 @@ TEMPLATE = """<!doctype html>
       .card .cfill { width:100%; border-radius:14px 14px 0 0; background:linear-gradient(0deg, #ff8a3d, var(--accent)); transform-origin:50% 100%; }
       .card .col.down .cfill { background:linear-gradient(0deg, #a3252b, #E5484D); }
       .card .cl { font-weight:800; color:#C9D3E0; line-height:1.15; margin-top:14px; text-align:center; }
+      .card.over { background:#0b1020; }
+      .card .cbg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:blur(5px); }
+      .card .cscrim { position:absolute; inset:0; background:var(--panel); opacity:.66; }
+      .card.over .cglow { display:none; }
+      .card .cfoot { position:absolute; left:0; right:0; bottom:0; height:34%;  /* phụ đề trắng đọc được cả khi ảnh còn rõ */
+              background:linear-gradient(to top, rgba(5,8,20,.78) 0%, rgba(5,8,20,.6) 45%, rgba(5,8,20,0) 100%); }
+      .card.lite { --accent:#A9480F; }
+      .card.lite .crow, .card.lite .ico { background:rgba(255,252,246,.86); }
+      .card.lite .cpanel, .card.lite .kword, .card.lite .cv, .card.lite .cl { color:#33241A; text-shadow:none; }
+      .card.lite .btrack, .card.lite .cbar { background:rgba(74,46,22,.10); }
+      .card.lite .cchk, .card.lite .cnum { color:#fff; }
+      .card.lite .tbar { background:rgba(74,46,22,.25); }
+      .card.lite .mline text { fill:#33241A; }
+      .card.lite .mline line { stroke:rgba(74,46,22,.4); }
+      .card.lite .ccol.do .chd { color:#1E7A46; } .card.lite .ccol.dont .chd { color:#B42318; }
       .kick { position:absolute; z-index:50; overflow:hidden; padding-top:10px; padding-bottom:22px; }
       .kick .kt { display:block; font-weight:900; line-height:1.08; letter-spacing:-0.01em;
                   color:#fff; text-shadow:0 6px 30px rgba(0,0,0,.6); }

@@ -83,6 +83,9 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
   `remember_opts` cho video mới kế thừa, `--use-flow`/`--code3d` ép bật, `--no-flow`/`--no-code3d` ép tắt; app có ô cùng tên.
 - Phong cách hình (22/12/2026): 15 kiểu trong `lab/styles.py`, theo kênh (`topics.json` `code_style`) hoặc `--code-style`;
   thêm phong cách phụ cho cảnh số liệu (`code_style2`, `--code-style2`); mẫu ở `lab/docs/code-styles.jpg` (`explainer.py --gallery`). Chưa dựng thử trọn một video bằng phong cách mới.
+- Ảnh Flow + đồ họa đè (22/12/2026): phong cách 2D đã chọn cũng quyết định phong cách ảnh Flow (`styles.FLOW`,
+  `image_style`, giữ nhân vật của kênh); vài cảnh nhiều thông tin (`motion.plan_overlay`, tối đa 1/5) và cảnh thẻ được
+  vẽ đè lên ảnh làm mờ; ảnh rõ vài giây đầu, chỉ bảng có số hoặc ≥3 mục (`motion.worth`, `scenes[i].ov`, `compose.card_html(back=...)`). Tắt bằng `--no-overlay`.
 - Tuyệt đối không mang theo quảng cáo/liên kết giới thiệu hay tên kênh/thương hiệu của repo gốc vào mã, lời nhắc, video, mô tả.
 - Bố cục (22/12/2026): cảnh code chỉ vẽ dải giữa khung (`explainer.BANDS`, khung `band-*` trong vendor), tiêu đề/phụ đề đặt ngoài
   dải (`.incode` trong `compose.py`), nhãn AI ở góc trên-phải. Đã dựng thử 1 Shorts; video dài 16:9 chưa thử. Cũng chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
