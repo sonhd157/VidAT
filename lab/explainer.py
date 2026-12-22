@@ -322,7 +322,7 @@ def _issues(stdout: str) -> str:
 
 
 def build_scene(out: Path, n: int, text: str, idea: str, dur: float, aspect: str, lang: str, ask_text, log=print,
-                big: str = "", chapter: str = "", kind: str = "diagram", style: str = "auto", accent: str = "") -> bool:
+                big: str = "", chapter: str = "", kind: str = "diagram", style: str = "auto", accent: str = "", paper: str = "") -> bool:
     """Viết mã -> lọc -> readcheck -> render ra out/scene-n.mp4. Thử tối đa 2 lần. True nếu có file."""
     out.mkdir(parents=True, exist_ok=True)
     html_f, mp4_f = out / f"scene-{n}.html", out / f"scene-{n}.mp4"
@@ -369,8 +369,18 @@ def build_scene(out: Path, n: int, text: str, idea: str, dur: float, aspect: str
         r = _node(["core/render/render-video.mjs", str(html_f), "--aspect", band, "--fps", str(FPS),
                    "--duration", f"{dur:.3f}", "--out", str(raw_f)], 1500)
         if r.returncode == 0 and raw_f.exists() and raw_f.stat().st_size > 10_000:  # đặt dải vào khung video đầy đủ
-            r = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-y", "-i", str(raw_f), "-vf",
-                                f"pad={w}:{full_h}:0:{top}:color=0x{BG[1:]}", "-c:v", "libx264", "-crf", "18",
+            if paper:  # chế độ ghép: hai dải trống là nền giấy tối (chữ trắng đọc được), khung vẽ bo góc nằm trên
+                mask = out / "card-mask.png"
+                if not mask.exists():
+                    _card_mask(mask, w, h)
+                inp = ["-f", "lavfi", "-i", f"color=c=0x{paper[1:]}:s={w}x{full_h}:r={FPS}", "-i", str(raw_f),
+                       "-loop", "1", "-framerate", str(FPS), "-i", str(mask)]
+                vf = ["-filter_complex",
+                      f"[0:v]noise=alls=9:allf=u,vignette=PI/5[bg];[1:v]format=rgba[c];[2:v]format=gray[m];"
+                      f"[c][m]alphamerge=shortest=1[fg];[bg][fg]overlay=0:{top}:shortest=1", "-t", f"{dur:.3f}"]
+            else:
+                inp, vf = ["-i", str(raw_f)], ["-vf", f"pad={w}:{full_h}:0:{top}:color=0x{BG[1:]}"]
+            r = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-y", *inp, *vf, "-c:v", "libx264", "-crf", "18",
                                 "-pix_fmt", "yuv420p", str(mp4_f)], capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=600)
             raw_f.unlink(missing_ok=True)
@@ -379,6 +389,21 @@ def build_scene(out: Path, n: int, text: str, idea: str, dur: float, aspect: str
         log(f"  cảnh {n}: render lỗi ({(r.stderr or r.stdout)[-300:]})")
         return False
     return False
+
+
+def _card_mask(path: Path, w: int, h: int) -> None:
+    """Mặt nạ bo góc (trùng tấm nền CARD_FILL) để cắt khung vẽ khi đặt lên nền giấy."""
+    from PIL import Image, ImageDraw
+
+    im = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(im).rounded_rectangle((12, 6, w - 12, h - 6), 36, fill=255)
+    im.save(path)
+
+
+def paper_color(style: str) -> str:
+    """Màu nền giấy của chế độ ghép: màu tấm nền của phong cách, làm tối."""
+    card = (ST.get(style) or {}).get("card") or "#3A4466"
+    return "#" + "".join(f"{round(int(card[i:i + 2], 16) * 0.36):02X}" for i in (1, 3, 5))
 
 
 # ------------------------------------------------------------------ gọi từ pipeline.stage_compose
@@ -394,7 +419,7 @@ def _call(fn, prompt: str, task: str, **kw):
 
 def make_scenes(job: Path, proj: Path, script: dict, timing: dict, has_media, xfade: float, log=print,
                 ask=None, ask_text=None, progress=None, style: str = "auto", accent: str = "",
-                style2: str = "none") -> int:
+                style2: str = "none", force=(), paper: bool = False) -> int:
     """Dựng cảnh code cho cảnh thiếu ảnh/clip; chép vào proj/assets/flow/scene-N.mp4 (chỗ pipeline đã dùng cho clip).
     Trả số cảnh có. Cache trong job/code3d (cùng thời lượng thì không dựng lại)."""
     if why := status():
@@ -413,7 +438,7 @@ def make_scenes(job: Path, proj: Path, script: dict, timing: dict, has_media, xf
     aspect, lang = ("16:9" if long else "9:16"), script.get("lang", "vi")
     cand: dict[int, float] = {}
     for i, sc in enumerate(scenes):
-        if sc.get("card") or has_media(i) or i >= len(tms):
+        if (sc.get("card") and i not in force) or has_media(i) or i >= len(tms):  # force: chế độ ghép, code vẽ cả cảnh thẻ
             continue
         end = timing["total"] if i == len(tms) - 1 else min(timing["total"], tms[i + 1]["start"] + xfade)
         need = end - tms[i]["start"] + 0.1
@@ -486,21 +511,22 @@ def make_scenes(job: Path, proj: Path, script: dict, timing: dict, has_media, xf
     log(f"Cảnh code: {len(todo)} cảnh ({', '.join(f'{k} {n}' for k, n in kinds.items())}), dựng {WORKERS} cảnh cùng lúc")
     done = [0]
     lock = threading.Lock()
+    backing = paper_color(style) if paper else ""
 
     def one(item) -> bool:
         i, v = item
         idea, kind, sid = v["idea"], v["kind"], v.get("style", style)
         mp4, meta = out / f"scene-{i + 1}.mp4", out / f"scene-{i + 1}.json"
         old = json.loads(meta.read_text("utf-8")) if meta.exists() else {}
-        cached = mp4.exists() and old.get("layout") == LAYOUT and old.get("style", ST.AUTO) == sid and abs(old.get("need", 0) - cand[i]) < 0.05
+        cached = mp4.exists() and old.get("layout") == LAYOUT and old.get("style", ST.AUTO) == sid and old.get("paper", "") == backing and abs(old.get("need", 0) - cand[i]) < 0.05
         ok = cached
         if not cached:
             log(f"Cảnh code {i + 1} [{kind}" + (f", {ST.STYLES[sid]['name']}" if sid in ST.STYLES else "") + f"]: {idea[:90]}")
             ok = build_scene(out, i + 1, str(scenes[i].get("text", "")), idea, cand[i], aspect, lang, ask_text, log,
                              big=str(scenes[i].get("big") or ""), chapter=str(scenes[i].get("chapter") or ""), kind=kind,
-                             style=sid, accent=accent)
+                             style=sid, accent=accent, paper=backing)
             if ok:
-                meta.write_text(json.dumps({"need": cand[i], "idea": idea, "kind": kind, "layout": LAYOUT, "style": sid}, ensure_ascii=False), encoding="utf-8")
+                meta.write_text(json.dumps({"need": cand[i], "idea": idea, "kind": kind, "layout": LAYOUT, "style": sid, "paper": backing}, ensure_ascii=False), encoding="utf-8")
             else:
                 log(f"  cảnh {i + 1}: không dựng được, dùng đồ họa chuyển động")
         if ok:

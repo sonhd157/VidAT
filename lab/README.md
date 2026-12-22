@@ -40,6 +40,8 @@ Mỗi lúc chỉ chạy một video; bấm thêm sẽ xếp hàng.
 - Chọn **Phong cách hình** 2D thì ảnh Flow cũng được tạo theo phong cách đó, vẫn giữ nhân vật của kênh.
 - Vài cảnh có số liệu, danh sách, so sánh (tối đa 1/5 số cảnh) và các cảnh thẻ được vẽ đè lên ảnh làm mờ (ảnh hiện rõ vài giây đầu rồi bảng mới vào; bảng phải có con số hoặc từ 3 mục). Không tốn credit,
   thêm 1 lượt Claude mỗi video. Tắt: thêm `--no-overlay` khi chạy `pipeline.py`.
+- **Ghép Flow + code** (cài đặt kênh hoặc Tùy chọn, `--hybrid`): Flow chỉ làm ảnh cảnh đầu và cuối, code vẽ các cảnh giữa trên
+  nền giấy tối; tự bật cảnh code, không đè đồ họa lên ảnh. Cảnh giữa đã có ảnh từ trước thì vẫn dùng ảnh.
 - Video đã có ảnh thì giữ ảnh cũ; muốn đổi phong cách ảnh phải tạo video mới hoặc xóa ảnh trong `img/`.
 
 ## Cài một lần

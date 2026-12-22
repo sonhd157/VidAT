@@ -825,6 +825,13 @@ def _try_defer(job: Path, args, kind: str, msg: str) -> bool:
 
 
 # ---------------------------------------------------------------- stage 2b: media (Google Flow)
+def hybrid_middle(args, script: dict) -> set[int]:
+    """Chế độ ghép (--hybrid, cần cảnh code): ảnh Flow cho cảnh đầu và cuối, code vẽ các cảnh giữa. Trả chỉ số cảnh giữa."""
+    if not getattr(args, "hybrid", False) or getattr(args, "no_code3d", False):
+        return set()
+    return set(range(1, len(script.get("scenes", [])) - 1))
+
+
 def stage_media(job: Path, args) -> None:
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     import styles as ST
@@ -843,7 +850,10 @@ def stage_media(job: Path, args) -> None:
         except Exception as e:  # noqa: BLE001
             log(f"  thư viện kênh lỗi (bỏ qua, tạo mới bằng Flow): {str(e)[:160]}")
     todo = []
+    middle = hybrid_middle(args, script)
     for i, sc in enumerate(script["scenes"], 1):
+        if i - 1 in middle:
+            continue  # cảnh này code vẽ
         vid = job / "flow" / f"scene-{i}.mp4"
         has_img = any((job / "img" / f"scene-{i}{e}").exists() for e in (".jpg", ".png", ".webp"))
         if sc.get("card"):
@@ -1103,6 +1113,7 @@ def stage_compose(job: Path, args) -> None:
                          if (q := proj / "assets" / "img" / f"scene-{i + 1}{e}").exists()), None)
         return flow_file, img_file
 
+    middle = hybrid_middle(args, script)
     if not getattr(args, "no_code3d", False) and not getattr(args, "no_motion", False):
         # cảnh thiếu hình mà sơ đồ/biểu đồ hoạt họa vẽ bằng code (explainer.py) rõ hơn thẻ chữ; lỗi thì để motion.py lo
         try:
@@ -1111,7 +1122,8 @@ def stage_compose(job: Path, args) -> None:
                                   C.XFADE, log=log, progress=lambda f, d: progress.step(job, f, d),
                                   style=getattr(args, "code_style", None) or "auto",
                                   style2=getattr(args, "code_style2", None) or "none",
-                                  accent=(T.get(getattr(args, "category", None) or T.job_category(job)) or {}).get("accent") or "")
+                                  accent=(T.get(getattr(args, "category", None) or T.job_category(job)) or {}).get("accent") or "",
+                                  force=middle, paper=bool(middle))
         except Exception as e:  # noqa: BLE001
             log(f"Cảnh code lỗi ({str(e)[:150]}), dùng đồ họa chuyển động")
 
@@ -1123,7 +1135,7 @@ def stage_compose(job: Path, args) -> None:
         except Exception as e:  # noqa: BLE001
             log(f"Đồ họa chuyển động lỗi ({str(e)[:150]}), dùng hình vẽ")
 
-    overlay = not getattr(args, "no_overlay", False) and not getattr(args, "no_motion", False)
+    overlay = not getattr(args, "no_overlay", False) and not getattr(args, "no_motion", False) and not middle
     if overlay:  # vài cảnh nhiều thông tin: đồ họa đè lên chính ảnh của cảnh
         import motion
         try:
@@ -1141,8 +1153,8 @@ def stage_compose(job: Path, args) -> None:
 
     def art_for(i, sc):
         tm = timing["scenes"][i]
-        if sc.get("card"):
-            return "card", backdrop(i) if overlay else "", ""
+        if sc.get("card") and not (i in middle and media_of(i)[0].exists()):
+            return "card", backdrop(i) if overlay or middle else "", ""
         flow_file, img_file = media_of(i)
         if overlay and motion.worth(sc.get("ov")) and img_file and not flow_file.exists():
             return "card", f"assets/img/{img_file.name}", ""
@@ -1698,7 +1710,7 @@ def pid_alive(pid: int) -> bool:
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
            "video_model", "no_review", "no_qa", "no_ads", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
-           "style", "transition", "no_code3d", "code_style", "code_style2", "no_overlay"]
+           "style", "transition", "no_code3d", "code_style", "code_style2", "no_overlay", "hybrid"]
 
 
 def remember_opts(job: Path, args, ap) -> None:
@@ -1724,6 +1736,10 @@ def remember_opts(job: Path, args, ap) -> None:
     if args.use_flow:
         args.no_flow = False
     if args.code3d:
+        args.no_code3d = False
+    if args.hybrid is None:
+        args.hybrid = sw["hybrid"]
+    if args.hybrid:  # ghép thì phải có cảnh code
         args.no_code3d = False
     if not args.code_style:  # phong cách cảnh code: chưa chọn thì theo kênh
         args.code_style = sw["code_style"]
@@ -1855,6 +1871,8 @@ def main() -> None:
                     help="cảnh thiếu hình không dựng bằng hình hoạt họa code (explainer.py), dùng thẻ đồ họa (motion.py)")
     ap.add_argument("--code-style", choices=__import__("styles").ids(),
                     help="phong cách hình của cảnh code (styles.py); bỏ trống = theo kênh")
+    ap.add_argument("--hybrid", action=argparse.BooleanOptionalAction, default=None,
+                    help="ghép: ảnh Flow cho cảnh đầu và cuối, cảnh code cho các cảnh giữa (mặc định theo kênh)")
     ap.add_argument("--no-overlay", action="store_true", help="không đè đồ họa số liệu/danh sách lên ảnh")
     ap.add_argument("--code-style2", choices=__import__("styles").ids() + ["none"],
                     help="phong cách phụ cho cảnh số liệu; none = không dùng; bỏ trống = theo kênh")

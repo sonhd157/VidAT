@@ -204,7 +204,7 @@ def piper_voices() -> list[str]:
     return sorted(f.stem for f in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.exists() else []
 
 
-def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none") -> list[str]:
+def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none", hybrid=False) -> list[str]:
     a = ["--lang", lang, "--scenes", str(int(scenes)), "--max-credits", str(int(max_credits)),
          "--tts", TTS_CHOICES.get(tts, "auto")]
     a += ["--style", STYLE_CHOICES.get(style, "karaoke"), "--transition", TRANS_CHOICES.get(transition, "mix")]
@@ -218,7 +218,7 @@ def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, 
     no_flow = (not flow_on) or (not images and not flow_video and VISUAL_CHOICES.get(visual) != "video")
     a.append("--no-flow" if no_flow else "--use-flow")
     a.append("--code3d" if code_on else "--no-code3d")
-    a += ["--code-style", code_style or "auto", "--code-style2", code_style2 or "none"]
+    a += ["--code-style", code_style or "auto", "--code-style2", code_style2 or "none", "--hybrid" if hybrid else "--no-hybrid"]
     if flow_video and not no_flow:
         a.append("--flow")
     if not images:
@@ -682,7 +682,7 @@ def localize_video(slug, target):
 
 
 # ---------------------------------------------------------------- actions
-def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none"):
+def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none", hybrid=False):
     topic = (topic or "").strip()
     if not T.get(cat):
         yield ("Chọn chủ đề chính trước (tạo ở tab Chủ đề chính).", "⛔ Chưa chọn chủ đề chính", *job_view(None))
@@ -691,17 +691,17 @@ def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts,
         yield ("Nhập chủ đề video trước.", "", *job_view(None))
         return
     slug = unique_slug(topic)
-    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2)]
+    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2, hybrid)]
     yield from run_pipeline(cmd, slug)
 
 
-def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none"):
+def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none", hybrid=False):
     if not slug:
         yield ("Chọn một video trong danh sách.", "", *job_view(None))
         return
     stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
     cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
-           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2)]
+           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2, hybrid)]
     yield from run_pipeline(cmd, slug)
 
 
@@ -1578,19 +1578,19 @@ def lib_toggle(tid, on):
 def media_sw(tid):
     """Công tắc nguồn hình của kênh -> (Flow, Cảnh code, phong cách, phong cách phụ); chưa chọn kênh thì giá trị mặc định."""
     sw = T.media_switches(T.get(tid))
-    return sw["flow"], sw["code3d"], sw["code_style"], sw["code_style2"]
+    return sw["flow"], sw["code3d"], sw["code_style"], sw["code_style2"], sw["hybrid"]
 
 
-def media_sw_save(tid, flow_on, code_on, code_style="auto", code_style2="none"):
+def media_sw_save(tid, flow_on, code_on, code_style="auto", code_style2="none", hybrid=False):
     if not T.get(tid):
         return "Chọn chủ đề trước."
     T.update_fields(tid, flow=bool(flow_on), code3d=bool(code_on), code_style=code_style or "auto",
-                    code_style2=code_style2 or "none")
+                    code_style2=code_style2 or "none", hybrid=bool(hybrid))
     return ("✅ Đã lưu cho kênh này. Video **tạo mới** sẽ kế thừa: "
             + ("dùng Flow" if flow_on else "không gọi Flow") + ", "
             + (f"có cảnh code (Claude vẽ), phong cách: {(ST.get(code_style) or {}).get('name', 'tự chọn')}"
                + (f", cảnh số liệu: {ST.STYLES[code_style2]['name']}" if code_style2 in ST.STYLES else "") if code_on
-               else "không có cảnh code") + ". Video đã có giữ nguyên.")
+               else "không có cảnh code") + (". Ghép Flow + code: Flow cho cảnh đầu và cuối" if hybrid else "") + ". Video đã có giữ nguyên.")
 
 
 def lib_backfill(tid):
@@ -1902,6 +1902,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                                  info="Mặc định theo kênh. Chỉ tác dụng khi bật Cảnh code; kiểu 3D dựng chậm hơn")
         code_style2 = gr.Dropdown(ST.choices2(), value=_sw0[3], label="Phong cách phụ (cho cảnh số liệu)",
                                   info="Chỉ cảnh mà trọng tâm là số liệu/phép tính dùng kiểu này, tối đa nửa video")
+        hybrid_on = gr.Checkbox(value=_sw0[4], label="Ghép Flow + code: ảnh Flow cho cảnh đầu và cuối, code vẽ các cảnh giữa (tự bật cảnh code)")
         with gr.Accordion("Xem mẫu các phong cách", open=False):
             gr.Image(str(ST_GALLERY) if ST_GALLERY.exists() else None, show_label=False, interactive=False)
         with gr.Row():
@@ -1952,7 +1953,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             desc = gr.Textbox(label="Mô tả", lines=4, buttons=["copy"])
             tags = gr.Textbox(label="Hashtag", buttons=["copy"])
             note = gr.Markdown()
-            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2],
+            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2, hybrid_on],
                      [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
 
         with gr.Tab("Duyệt", id="review"):
@@ -2078,7 +2079,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             bp_fbb.click(bp_fb, jobs, bp_md, concurrency_id="youtube")
             now_mg.click(make_now_motion, jobs, [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="pipeline")
-            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2],
+            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2, hybrid_on],
                        [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline").then(
                 stage_choices, jobs, [from_stage, stage_hint])
 
@@ -2434,6 +2435,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     ch_code = gr.Checkbox(label="Cảnh code (Claude vẽ)", value=False)
                 ch_style = gr.Dropdown(ST.choices(), value="auto", label="Phong cách hình của kênh (ảnh Flow, đồ họa, cảnh code)")
                 ch_style2 = gr.Dropdown(ST.choices2(), value="none", label="Phong cách phụ của kênh (cho cảnh số liệu)")
+                ch_hybrid = gr.Checkbox(value=False, label="Ghép Flow + code: ảnh Flow cho cảnh đầu và cuối, code vẽ các cảnh giữa (tự bật cảnh code)")
                 ch_sw_msg = gr.Markdown()
             with gr.Accordion("Thư viện ảnh/clip của kênh: dùng lại thay vì tạo mới bằng Flow", open=False):
                 gr.Markdown("Khi bạn **duyệt** video, ảnh/clip Flow của các cảnh đạt QA được lưu vào thư viện riêng của kênh (thư "
@@ -2470,11 +2472,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             fb_sv.click(fb_save, [t_sel, fb_pid, fb_tok], [fb_msg, fb_tok])
             fb_ck.click(fb_state, t_sel, fb_msg)
             t_sel.change(fb_auto_get, t_sel, fb_auto)
-            t_sel.change(media_sw, t_sel, [ch_flow, ch_code, ch_style, ch_style2])
-            ch_flow.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
-            ch_style2.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
-            ch_style.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
-            ch_code.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
+            t_sel.change(media_sw, t_sel, [ch_flow, ch_code, ch_style, ch_style2, ch_hybrid])
+            ch_flow.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2, ch_hybrid], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])
+            ch_style2.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2, ch_hybrid], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])
+            ch_style.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2, ch_hybrid], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])
+            ch_code.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2, ch_hybrid], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])
+            ch_hybrid.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2, ch_hybrid], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])
             t_sel.change(lib_view, t_sel, [lib_md, lib_gal, lib_on])
             lib_on.input(lib_toggle, [t_sel, lib_on], lib_md)
             lib_fill.click(lib_backfill, t_sel, [lib_md, lib_gal])
@@ -2591,8 +2594,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             stop_msg = gr.Markdown()
             stop_btn.click(shutdown_app, None, stop_msg)
 
-    cat_sel.change(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])  # kế thừa công tắc từ kênh
-    demo.load(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])  # tải lại trang: lấy công tắc đang lưu
+    cat_sel.change(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])  # kế thừa công tắc từ kênh
+    demo.load(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2, hybrid_on])  # tải lại trang: lấy công tắc đang lưu
     cat_sel.change(jobs_update, [cat_sel, only_cat], jobs)
     cat_sel.change(lambda c: gr.update(choices=list_analyses(c), value=None), cat_sel, a_old)
     demo.load(lambda: gr.update(choices=topic_choices()), None, cat_sel)

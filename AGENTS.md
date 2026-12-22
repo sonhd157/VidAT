@@ -86,6 +86,8 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Ảnh Flow + đồ họa đè (22/12/2026): phong cách 2D đã chọn cũng quyết định phong cách ảnh Flow (`styles.FLOW`,
   `image_style`, giữ nhân vật của kênh); vài cảnh nhiều thông tin (`motion.plan_overlay`, tối đa 1/5) và cảnh thẻ được
   vẽ đè lên ảnh làm mờ; ảnh rõ vài giây đầu, chỉ bảng có số hoặc ≥3 mục (`motion.worth`, `scenes[i].ov`, `compose.card_html(back=...)`). Tắt bằng `--no-overlay`.
+- Ghép Flow + code (22/12/2026): `--hybrid` / topic `hybrid` / ô cùng tên: `pipeline.hybrid_middle` bỏ Flow cho cảnh giữa,
+  `explainer.make_scenes(force=, paper=True)` vẽ (kể cả cảnh thẻ), đặt trên nền giấy tối, bo góc. Đã thử 1 Shorts; 16:9 chưa thử.
 - Tuyệt đối không mang theo quảng cáo/liên kết giới thiệu hay tên kênh/thương hiệu của repo gốc vào mã, lời nhắc, video, mô tả.
 - Bố cục (22/12/2026): cảnh code chỉ vẽ dải giữa khung (`explainer.BANDS`, khung `band-*` trong vendor), tiêu đề/phụ đề đặt ngoài
   dải (`.incode` trong `compose.py`), nhãn AI ở góc trên-phải. Đã dựng thử 1 Shorts; video dài 16:9 chưa thử. Cũng chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
