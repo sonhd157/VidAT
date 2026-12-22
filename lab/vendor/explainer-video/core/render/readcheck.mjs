@@ -47,8 +47,8 @@ export async function runReadcheck({
 
   try {
     for (const aspect of aspects) {
-      const baseW = aspect === "9:16" ? 1080 : 1920;
-      const baseH = aspect === "9:16" ? 1920 : 1080;
+      const BANDS = { "band-9:16": [1080, 740], "band-16:9": [1920, 600] };
+      const [baseW, baseH] = BANDS[aspect] || (aspect === "9:16" ? [1080, 1920] : [1920, 1080]);
       const context = await browser.newContext({ viewport: { width: baseW, height: baseH }, deviceScaleFactor: 0.5 });
       // VidAT: cảnh do AI viết chạy trên máy thật, nên chặn mọi yêu cầu ra ngoài localhost.
       await context.route("**/*", (r) => (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(r.request().url()) ? r.continue() : r.abort()));

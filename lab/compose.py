@@ -417,10 +417,10 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 js.append(f"tl.to('#a{i}', {{opacity:0, duration:{XFADE}, ease:'sine.inOut'}}, {nxt - 0.05:.3f});")
             js.extend(card_js(i, cd, s, md, word_times(sc["text"].split(), job / "audio" / f"s{i}.mp3", tm["dur"]),
                               sc["text"]))
-        elif kind in ("video", "img"):
+        elif kind in ("video", "img", "code"):
             uses_media = True
             tag = (f'<video id="a{i}" class="bg clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
-                   f'data-track-index="{track}" src="{src}" muted playsinline></video>') if kind == "video" else \
+                   f'data-track-index="{track}" src="{src}" muted playsinline></video>') if kind != "img" else \
                   (f'<img id="a{i}" class="bg clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
                    f'data-track-index="{track}" src="{src}" alt="" />')
             html.append(tag)
@@ -436,7 +436,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 "pan-right": (f"scale:{z1}, xPercent:-{pan}", f"scale:{z1}, xPercent:{pan}"),
                 "pan-up": (f"scale:{z1}, yPercent:{pan * 0.8}", f"scale:{z1}, yPercent:-{pan * 0.8}"),
             }[move]
-            js.append(f"tl.fromTo('#a{i}', {{{frm}}}, {{{to}, duration:{md:.2f}, ease:'none'}}, {s});")
+            if kind != "code":  # cảnh code đã tự chuyển động; phóng/lia sẽ đẩy hình vào vùng tiêu đề và phụ đề
+                js.append(f"tl.fromTo('#a{i}', {{{frm}}}, {{{to}, duration:{md:.2f}, ease:'none'}}, {s});")
         else:
             html.append(f'<div id="a{i}" class="bgart clip" style="z-index:{z}" data-start="{s}" data-duration="{md}" '
                         f'data-track-index="{track}"><svg viewBox="0 0 640 360" xmlns="http://www.w3.org/2000/svg">'
@@ -475,7 +476,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
         if long and chap and i > 0:
             chap_no += 1
             cd = round(min(3.6, max(1.6, (nxt if not last else total) - s - 0.3)), 3)
-            html.append(f'<div id="ch{i}" class="chap clip"{" style=\"top:20px\"" if kind == "card" else ""} data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
+            html.append(f'<div id="ch{i}" class="chap clip"{" style=\"top:20px\"" if kind in ("card", "code") else ""} data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
                         f'<span class="cn">{__import__("i18n").t(script.get("lang", "vi"), "part")} {chap_no}</span><span class="ctitle">{esc(chap)}</span></div>')
             js.append(f"tl.fromTo('#ch{i}', {{xPercent:-115, opacity:0}}, {{xPercent:0, opacity:1, duration:0.6, "
                       f"ease:'power3.out'}}, {s + 0.2:.3f});")
@@ -484,10 +485,11 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             js.append(f"tl.to('#ch{i}', {{xPercent:-115, opacity:0, duration:0.45, ease:'power2.in'}}, {s + 0.15 + cd - 0.5:.3f});")
 
         # tiêu đề cảnh (chữ lớn phía trên); thẻ đồ họa đã có tiêu đề riêng
-        big = "" if kind == "card" else (sc.get("big") or "").strip()
+        big = "" if kind == "card" or (kind == "code" and long and chap and i > 0) else (sc.get("big") or "").strip()
+        incode = " incode" if kind == "code" else ""  # tiêu đề/phụ đề nằm ngoài dải hình của cảnh code
         if big:
             kd = round((nxt if not last else total) - s, 3)
-            html.append(f'<div id="k{i}" class="kick clip" data-start="{s}" data-duration="{kd}" data-track-index="1">'
+            html.append(f'<div id="k{i}" class="kick clip{incode}" data-start="{s}" data-duration="{kd}" data-track-index="1">'
                         f'<span class="kt">{esc(big)}</span><span class="kbar"></span></div>')
             js.append(f"tl.fromTo('#k{i} .kt', {{yPercent:110, opacity:0}}, {{yPercent:0, opacity:1, duration:0.5, "
                       f"ease:'power3.out'}}, {s + 0.05});")
@@ -510,7 +512,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 spans.append(f'<span class="{cls}" id="{gid}w{k}">{esc(words[k])}</span>')
             gd = round(max(0.2, g1 - g0), 3)
             cues.append((g0 + 0.06, g0 + gd, " ".join(words[k] for k in idx)))
-            html.append(f'<div id="{gid}" class="cap clip" data-start="{g0:.3f}" data-duration="{gd}" data-track-index="3">'
+            html.append(f'<div id="{gid}" class="cap clip{incode}" data-start="{g0:.3f}" data-duration="{gd}" data-track-index="3">'
                         f'<div class="capin">{" ".join(spans)}</div></div>')
             side = -1 if g % 2 == 0 else 1
             if style == "bold":
@@ -766,7 +768,9 @@ PORTRAIT_CSS = """
       /* logo kênh: tâm (910,1762), đường kính 150px: phủ vùng dấu ✦ của Flow */
       #brand { left:835px; top:1687px; width:150px; height:150px; }
       #brand.mono { font-size:76px; }
-      #ailabel { left:120px; top:294px; font-size:28px; }
+      #ailabel { right:28px; top:28px; font-size:28px; }
+      .kick.incode { top:200px; }  /* cảnh code vẽ ở y 440-1180 (explainer.BANDS) */
+      .cap.incode { top:1200px; align-items:flex-start; }
 """
 
 # Video dài 16:9: phụ đề 1 dòng chữ lớn ở đáy (kênh khán giả lớn tuổi giữ cỡ này, kênh khác nhỏ hơn 12%), thẻ chương bên trái, logo góc dưới-phải
@@ -808,5 +812,7 @@ LANDSCAPE_CSS = """
       .chap .ctitle { display:block; font-size:78px; font-weight:900; line-height:1.08; color:#fff; margin-top:6px; }
       #brand { left:1704px; top:824px; width:164px; height:164px; }  /* tâm ~(1786,906): phủ dấu ✦ của ảnh Flow 16:9 (~1740,895) cả khi zoom/lia */
       #brand.mono { font-size:80px; }
-      #ailabel { right:60px; top:36px; font-size:24px; }
+      #ailabel { right:24px; top:24px; font-size:24px; }
+      .kick.incode { top:40px; }  /* cảnh code vẽ ở y 240-840 (explainer.BANDS) */
+      .cap.incode { top:862px; height:190px; align-items:flex-start; }
 """

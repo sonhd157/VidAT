@@ -35,9 +35,9 @@ export async function renderExplainer({
   const ownBrowser = !browserInstance;
   const browser = browserInstance || (await launchHeadlessBrowser());
 
-  const normAspect = aspect.replace("x", ":") === "9:16" ? "9:16" : "16:9";
-  const baseW = normAspect === "9:16" ? 1080 : 1920;
-  const baseH = normAspect === "9:16" ? 1920 : 1080;
+  const BANDS = { "band-9:16": [1080, 740], "band-16:9": [1920, 600] };
+  const normAspect = BANDS[aspect] ? aspect : aspect.replace("x", ":") === "9:16" ? "9:16" : "16:9";
+  const [baseW, baseH] = BANDS[normAspect] || (normAspect === "9:16" ? [1080, 1920] : [1920, 1080]);
   const viewW = Math.round(baseW * scale);
   const viewH = Math.round(baseH * scale);
 

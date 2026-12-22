@@ -26,7 +26,7 @@ App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu 
 - **Thư viện**: chọn video đã làm, bấm Mở; chạy lại từ một bước (ví dụ đổi logo → chạy lại từ "Dựng").
 - **Phân tích**: **Tìm ngách** (nhập vài chủ đề hạt giống) hoặc dán link kênh YouTube/TikTok/website → báo cáo +
   ý tưởng; bấm "Dùng làm chủ đề video".
-- **Tùy chọn → Định dạng**: Shorts 9:16 hoặc **Video dài 16:9** (chọn số phút, kiểu hình: ảnh Flow 0 credit hoặc chủ yếu
+- **Định dạng** (ngay dưới ô chủ đề): Shorts 9:16 hoặc **Video dài 16:9** (chọn số phút, kiểu hình: ảnh Flow 0 credit hoặc chủ yếu
   clip Flow có ngân sách credit), bật/tắt bước biên tập + kiểm chứng.
 - **Phân tích → Hàng đợi qua đêm**: tích nhiều ý tưởng trong báo cáo, đặt giờ bắt đầu (mặc định 23:00), bấm Đưa vào
   hàng đợi. Hàng đợi chạy ngầm, độc lập với giao diện; dừng bằng nút Dừng hàng đợi.
@@ -265,6 +265,20 @@ Vận hành**, hoặc:
 - **Sao lưu tự động** trước mỗi hàng đợi: `topics.json`, `brand.json`, thư mục `topics\` (lịch nội dung, bài học, nhân
   vật, logo), trạng thái duyệt/đăng của từng video. KHÔNG gồm token đăng nhập (Flow, YouTube, Facebook) và video.
 
+## Phong cách hình của cảnh code (`styles.py`)
+
+Chọn theo kênh (tab Chủ đề chính, cạnh công tắc Cảnh code) hoặc từng video (**Tùy chọn → Phong cách hình**, hay
+`pipeline.py --code-style <id>`). Mặc định `auto`. Chỉ tác dụng khi bật Cảnh code. Đổi phong cách rồi chạy lại từ bước
+Dựng thì các cảnh code được vẽ lại (tốn thêm lượt Claude).
+
+- 2D: `finance`, `flat`, `paper`, `chalk`, `whiteboard`, `blueprint`, `collage`, `neon`, `watercolor`, `comic`.
+- 3D (dựng chậm hơn; cảnh lỗi thì vẽ 2D cùng tông): `iso3d`, `clay3d`, `data3d`, `lowpoly3d`, `holo3d`.
+
+**Phong cách phụ** (`--code-style2`, mặc định `none`): chỉ cho cảnh mà trọng tâm là số liệu/phép tính (Claude đánh dấu khi lên ý
+hình, tối đa nửa video); phong cách chính vẫn là phần lớn video.
+
+Ảnh mẫu: `docs/code-styles.jpg`, dựng lại bằng `explainer.py --gallery [id ...]` (mỗi mẫu một lượt Claude).
+
 ## Lịch nội dung theo series và mùa vụ (`planner.py`)
 
 Tab **Lịch nội dung**: Claude lập kế hoạch vài tuần cho kênh đang chọn, mỗi khung giờ đăng một video:
@@ -293,6 +307,15 @@ chiếm khung giờ của video dài. Bỏ trống thì Shorts dùng chung lịc
 .\venv\Scripts\python.exe planner.py approve <id>
 .\venv\Scripts\python.exe batch.py --from-plan --category <id> --max 2
 ```
+
+Lỡ bỏ nhầm: dưới bảng lịch có ô **Mục đã bỏ**, tích rồi bấm **Bật lại các mục đã tích** (khung cũ đã qua hoặc bị chiếm thì đổi
+sang khung kế tiếp; kế hoạch đã duyệt thì mục bật lại được sản xuất như cũ).
+
+**Làm ngay (ưu tiên chèn lịch)**: chọn một mục trong kế hoạch hoặc gõ chủ đề mới; video được đưa lên khung đăng trống gần nhất
+(mục chưa làm đang giữ khung đó bị đẩy lùi) và sản xuất ngay (`batch.py --item <id>`), không cần duyệt cả kế hoạch.
+
+Muốn làm nhiều Shorts: chọn **Ưu tiên Shorts** (hoặc Cân bằng) khi lập kế hoạch; nếu kênh có lịch Shorts riêng
+(`schedule.shorts`), các khung đó được đưa vào kế hoạch và luôn là video Short.
 
 ## Kiểm tra rập khuôn (`audit.py`, tab Kiếm tiền)
 YouTube không cho kiếm tiền kênh có video **cùng một khuôn**, chỉ khác nhau qua loa ("inauthentic content"). Kênh làm
@@ -445,6 +468,37 @@ Hàng đợi theo lịch tự dọn mỗi lần chạy; trên giao diện: **Cà
 .\venv\Scripts\python.exe cleanup.py            # xem trước
 .\venv\Scripts\python.exe cleanup.py --apply    # dọn thật
 ```
+
+## Model Claude cho từng tác vụ (`llm.py`, tab Cài đặt)
+Mỗi lần gọi `claude -p` dùng model + effort riêng theo tác vụ. Mặc định tính theo thế hệ 5.6 (effort medium ≈ high của 5.5), mức cao nhất
+chỉ là **opus/medium**: viết kịch bản, biên tập/kiểm chứng, lên ý hình cho cảnh code, tìm ngách, lịch nội dung. Việc cần đọc kỹ
+(QA ảnh, tìm nguồn, quảng cáo, dịch, viết mã cảnh code, bài SEO web) dùng **sonnet/medium**; việc theo mẫu (SEO, thumbnail, bộ kiếm tiền...)
+**sonnet/low**; nháp bình luận và đọc mô tả nhân vật **haiku/low**. Bí danh `opus`/`sonnet`/`haiku` tự trỏ model mới nhất mà Claude Code
+đang cài (cập nhật bằng `claude update`). Sửa ở *Cài đặt → Model Claude cho từng tác vụ*, lưu vào `llm.json` (không commit); để trống =
+mặc định của Claude Code. Chọn opus/fable thì khi hết lượt tự chuyển sang sonnet (`--fallback-model`).
+
+### Chế độ gọn (tiết kiệm token nền)
+Mặc định mỗi lệnh `claude -p` của tool nạp ~85.000 token nền (mọi MCP, skill, lời nhắc hệ thống của Claude Code) dù việc chỉ là viết JSON;
+một video có hàng chục lần gọi nên đó là phần tốn nhất. Chế độ gọn (bật sẵn, ô tích ở tab Cài đặt hoặc `llm.json` `"lean": false`) thêm
+`--strict-mcp-config --disable-slash-commands --system-prompt <ngắn>`: còn ~1.000-4.000 token nền, các công cụ Read/WebSearch/WebFetch
+(QA ảnh, tìm nguồn) vẫn chạy. Đo ngày 22/12/2026 trên Claude Code 2.1.352. Không dùng `--bare` vì nó chỉ nhận API key.
+
+### Hết lượt Claude: chờ rồi làm tiếp (`llm.check`)
+Sau mỗi lệnh `claude -p`, tool nhận ra hết lượt (thông báo giới hạn trong đầu ra, hoặc đầu ra rỗng rồi gọi thử một câu ngắn cũng không được).
+Pipeline dừng đúng bước đang làm (thoát mã 77), ghi `job.json` `waiting_claude` (bước, giờ dự kiến có lại nếu Claude báo) nên **không mất gì, kể cả
+khi tắt máy**: kết quả các bước trước và các cảnh code đã dựng vẫn còn. Giao diện báo "⏸ Hết lượt Claude, chờ". Làm tiếp: tab Thư viện →
+**Chạy lại** (ô bước đã chọn sẵn đúng bước dừng), hoặc để hàng đợi lần sau tự làm tiếp trước các video mới. Hàng đợi gặp hết lượt thì dừng cả hàng
+đợi và báo về điện thoại. Thử giả lập: đặt biến môi trường `VIDAT_FAKE_LIMIT=1` khi chạy `pipeline.py`. Chưa gặp thông báo hết lượt thật của
+bản Claude Code này nên mẫu nhận diện (`llm.LIMIT_RE`) có thể cần bổ sung.
+
+### Ô "Chạy lại từ bước" (tab Thư viện)
+Mỗi bước có ký hiệu phiên trước: ✅ xong · ❌ lỗi hoặc bị ngắt giữa chừng · ⏸ chờ (hình Flow/lượt Claude) · 🎬 đang chạy · ⬜ chưa chạy · ▶ bước
+nên chạy tiếp; ô chọn sẵn bước đó và dòng "Phiên trước" ghi rõ đã xong gì. Bước xong được lưu trong `progress.json` (`ok`); video làm trước khi có
+tính năng này thì suy từ các file đã có.
+
+## Tiến độ dựng (`progress.py`)
+Pipeline ghi `jobs/<video>/progress.json` (bước đang chạy, % ước lượng theo trọng số các bước, % render đọc từ HyperFrames
+hoặc theo số đoạn). Giao diện hiện khung "Đang dựng N video" trên đầu trang, tự làm mới mỗi 3 giây.
 
 ## Tốc độ render
 

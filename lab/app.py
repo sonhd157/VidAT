@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
 import review_desk as R  # noqa: E402
 import ops  # noqa: E402
+import progress  # noqa: E402
+import llm  # noqa: E402
 from storage import JOBS  # noqa: E402
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 BRAND_FILE = ROOT / "brand.json"
@@ -36,7 +38,10 @@ STYLE_CHOICES = {"Karaoke: chữ viền, từ đang đọc đổi màu": "karaok
                  "Chữ lớn 1-2 từ đập vào (năng động)": "bold", "Tối giản, gạch chân từ đang đọc": "minimal"}
 TRANS_CHOICES = {"Luân phiên nhiều kiểu": "mix", "Mờ dần": "fade", "Đẩy lên": "push", "Trượt ngang": "slide",
                  "Phóng mờ": "zoom", "Chớp sáng": "flash", "Vệt sáng (light leak)": "leak"}
+import styles as ST  # noqa: E402
 from storage import ANALYSIS  # noqa: E402
+
+ST_GALLERY = Path(__file__).resolve().parent / "docs" / "code-styles.jpg"
 
 
 def vieneu_voices() -> list[tuple[str, str]]:
@@ -98,6 +103,34 @@ def jobs_update(cat, only_cat):
     return gr.update(choices=list_jobs(cat, only_cat), value=None)
 
 
+def job_state_of(job: Path) -> dict:
+    try:
+        return json.loads((job / "job.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+STAGE_ICON = {"done": "✅", "error": "❌", "wait": "⏸", "run": "🎬", "todo": "⬜"}
+
+
+def stage_choices(slug: str | None):
+    """Ô 'Chạy lại từ bước': mỗi bước có ký hiệu phiên trước đã làm tới đâu; chọn sẵn bước nên tiếp tục."""
+    if not slug:
+        return gr.update(choices=list(STAGE_VI.values()), value="Dựng"), ""
+    info = progress.stage_states(slug)
+    sts, resume = info["states"], info["resume"]
+    ch = []
+    for k, vi in STAGE_VI.items():
+        mark = "▶" if k == resume and sts[k] == "todo" else STAGE_ICON[sts[k]]
+        extra = "  ← tiếp tục từ đây" if k == resume else ""
+        ch.append((f"{mark} {vi}{extra}", vi))
+    done = [STAGE_VI[k] for k in STAGE_VI if sts[k] == "done"]
+    hint = ("**Phiên trước:** " + (f"đã xong {', '.join(done)}. " if done else "chưa xong bước nào. ")
+            + (f"Cần tiếp tục từ **{STAGE_VI[resume]}** ({info['why']})." if resume else f"{info['why'].capitalize()}.")
+            + "  \n<sub>✅ xong · ❌ lỗi/bị ngắt · ⏸ chờ (hình Flow hoặc lượt Claude) · 🎬 đang chạy · ▶ bước nên chạy tiếp · ⬜ chưa chạy</sub>")
+    return gr.update(choices=ch, value=STAGE_VI[resume] if resume else "Dựng"), hint
+
+
 def job_view(slug: str | None):
     """(video, tiêu đề, mô tả, hashtag, ghi chú) của một job."""
     if not slug:
@@ -127,6 +160,15 @@ def job_view(slug: str | None):
         note += f" · **Phụ đề:** `{job / meta['subtitles']}`"
     if meta.get("affiliate_ideas"):
         note += "\n\n**Gợi ý gắn affiliate (tự chọn sản phẩm, công khai link):** " + "; ".join(meta["affiliate_ideas"])
+    ps = progress.status_line(slug)
+    if ps:
+        note = f"**{ps}**\n\n" + note
+    wc = (job_state_of(job) or {}).get("waiting_claude")
+    if wc:
+        note = (f"**⏸ Hết lượt Claude, chờ** từ {wc.get('since', '')[:16].replace('T', ' ')}: video dừng ở bước **{STAGE_VI.get(wc.get('stage'), wc.get('stage'))}**"
+                + (f", dự kiến có lại khoảng {wc['reset_at']}" if wc.get("reset_at") else "")
+                + ". Mọi kết quả đã làm được giữ nguyên (kể cả khi tắt máy). Khi có lượt: **Chạy lại** từ bước đó (đã chọn sẵn ở ô bên dưới), "
+                  "hoặc để hàng đợi lần sau tự làm tiếp.\n\n" + note)
     if not video.exists():
         w = json.loads((job / "job.json").read_text(encoding="utf-8")).get("waiting_media") if (job / "job.json").exists() else None
         if w:
@@ -162,7 +204,7 @@ def piper_voices() -> list[str]:
     return sorted(f.stem for f in VOICES_DIR.glob("*.onnx")) if VOICES_DIR.exists() else []
 
 
-def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False) -> list[str]:
+def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none") -> list[str]:
     a = ["--lang", lang, "--scenes", str(int(scenes)), "--max-credits", str(int(max_credits)),
          "--tts", TTS_CHOICES.get(tts, "auto")]
     a += ["--style", STYLE_CHOICES.get(style, "karaoke"), "--transition", TRANS_CHOICES.get(transition, "mix")]
@@ -176,6 +218,7 @@ def build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, 
     no_flow = (not flow_on) or (not images and not flow_video and VISUAL_CHOICES.get(visual) != "video")
     a.append("--no-flow" if no_flow else "--use-flow")
     a.append("--code3d" if code_on else "--no-code3d")
+    a += ["--code-style", code_style or "auto", "--code-style2", code_style2 or "none"]
     if flow_video and not no_flow:
         a.append("--flow")
     if not images:
@@ -380,7 +423,9 @@ def run_pipeline(cmd: list[str], slug: str):
     for line in stream(cmd):
         if line.startswith("__EXIT__"):
             code = int(line[8:])
-            status = "✅ Xong" if code == 0 else f"❌ Lỗi (mã {code}), xem log"
+            status = ("✅ Xong" if code == 0 else
+                      "⏸ Hết lượt Claude, chờ: video dừng đúng bước đang làm, không mất gì. Khi có lượt bấm Chạy lại (tab Thư viện)"
+                      if code == llm.EXIT_LIMIT else f"❌ Lỗi (mã {code}), xem log")
             if code == 0 and "[flow]" in "\n".join(log) and "Chưa có profile" in "\n".join(log):
                 status = "⚠ Cần đăng nhập Flow (tab Cài đặt)"
             yield ("\n".join(log), status, *job_view(slug))
@@ -637,7 +682,7 @@ def localize_video(slug, target):
 
 
 # ---------------------------------------------------------------- actions
-def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False):
+def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none"):
     topic = (topic or "").strip()
     if not T.get(cat):
         yield ("Chọn chủ đề chính trước (tạo ở tab Chủ đề chính).", "⛔ Chưa chọn chủ đề chính", *job_view(None))
@@ -646,17 +691,17 @@ def create_video(cat, topic, lang, scenes, flow_video, images, max_credits, tts,
         yield ("Nhập chủ đề video trước.", "", *job_view(None))
         return
     slug = unique_slug(topic)
-    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on)]
+    cmd = [str(PY), "-u", "pipeline.py", topic, "--slug", slug, "--category", cat, *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2)]
     yield from run_pipeline(cmd, slug)
 
 
-def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False):
+def rerun(slug, from_stage_vi, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on=False, flow_on=True, code_on=False, code_style="auto", code_style2="none"):
     if not slug:
         yield ("Chọn một video trong danh sách.", "", *job_view(None))
         return
     stage = next(k for k, v in STAGE_VI.items() if v == from_stage_vi)
     cmd = [str(PY), "-u", "pipeline.py", "--slug", slug, "--from-stage", stage,
-           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on)]
+           *build_args(lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2)]
     yield from run_pipeline(cmd, slug)
 
 
@@ -1000,9 +1045,10 @@ def batch_running() -> dict | None:
     if not BATCH_LOCK.exists():
         return None
     d = json.loads(BATCH_LOCK.read_text(encoding="utf-8"))
-    r = subprocess.run(["tasklist", "/FI", f"PID eq {d.get('pid', 0)}", "/NH"], capture_output=True, text=True,
-                       creationflags=NOWIN)
-    return d if str(d.get("pid")) in r.stdout else None
+    if progress.alive(int(d.get("pid") or 0)):
+        return d
+    BATCH_LOCK.unlink(missing_ok=True)  # khóa còn sót của hàng đợi đã bị ngắt (tắt máy, đóng tiến trình)
+    return None
 
 
 def queue_ideas(report):
@@ -1149,6 +1195,58 @@ def plan_run_now(cat):
                      stderr=subprocess.DEVNULL)
     return (f"✅ Bắt đầu sản xuất {min(2, len(due))} video đến hạn: " + "; ".join(i["topic"][:50] for i in due[:2])
             + ". Xem tiến độ ở tab Phân tích, mục Hàng đợi.")
+
+
+def plan_pick(cat):
+    """Danh sách cho ô "Làm ngay" và ô bật lại mục đã bỏ (chỉ hiện khi có mục bỏ)."""
+    import planner
+
+    plan = planner.load(cat) if T.get(cat) else {}
+    ch = [(f"{R.slot_label(i['publish'])}: {i['topic'][:80]} ({'Short' if i['format'] == 'short' else 'dài'}"
+           + (", lỗi lần trước" if i["status"] == "failed" else "") + ")", i["id"])
+          for i in plan.get("items", []) if i["status"] in ("planned", "failed")]
+    off = [(f"{R.slot_label(i['publish'])}: {i['topic'][:90]}", i["id"])
+           for i in plan.get("items", []) if i["status"] == "skipped"]
+    return (gr.update(choices=ch, value=None), gr.update(choices=off, value=[c[1] for c in off]),
+            gr.update(visible=bool(off)))
+
+
+def plan_restore(cat, ids):
+    import planner
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    if not ids:
+        return "Tích ít nhất một mục cần bật lại."
+    done, moved = planner.restore(cat, ids)
+    if not done:
+        return "⛔ Chưa bật lại được mục nào (hết khung giờ trống, hoặc bấm Tải lại rồi thử lại)."
+    return f"✅ Đã bật lại {done} mục" + (f" ({moved} mục chuyển sang ngày khác vì khung cũ đã qua hoặc đã có video)" if moved else "") + "."
+
+
+def plan_now(cat, item_id, new_topic, fmt_label, minutes):
+    import dedupe
+    import planner
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước.", gr.update()
+    if batch_running():
+        return "⛔ Đang có một hàng đợi chạy. Đợi nó xong rồi bấm lại.", gr.update()
+    new_topic = (new_topic or "").strip()
+    try:
+        item, moved = planner.insert_now(cat, None if new_topic else item_id, new_topic,
+                                         FMT_CHOICES.get(fmt_label, "short"), minutes)
+    except ValueError as e:
+        return f"⛔ {e}", gr.update()
+    near = dedupe.similar_titles(item["topic"], cat)
+    flags = NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([str(PY), "-u", "batch.py", "--item", item["id"], "--category", cat, "--log-auto"], cwd=ROOT,
+                     env=ENV, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
+    return (f"✅ Đang làm ngay: **{item['topic']}**, xếp vào khung đăng {R.slot_label(item['publish'])}"
+            + (f"; đẩy lùi {moved} mục khác" if moved else "")
+            + ". Xong thì video nằm ở tab **Duyệt**; tiến độ ở thanh trên cùng."
+            + (f"\n\n⚠ Gần giống video đã có '{near[0][1][:60]}' ({near[0][2]:.0%})." if near else "")), ""
 
 
 def plan_task_status(cat):
@@ -1478,18 +1576,21 @@ def lib_toggle(tid, on):
 
 
 def media_sw(tid):
-    """Công tắc nguồn hình của kênh -> (Flow, Cảnh code); chưa chọn kênh thì giá trị mặc định."""
+    """Công tắc nguồn hình của kênh -> (Flow, Cảnh code, phong cách, phong cách phụ); chưa chọn kênh thì giá trị mặc định."""
     sw = T.media_switches(T.get(tid))
-    return sw["flow"], sw["code3d"]
+    return sw["flow"], sw["code3d"], sw["code_style"], sw["code_style2"]
 
 
-def media_sw_save(tid, flow_on, code_on):
+def media_sw_save(tid, flow_on, code_on, code_style="auto", code_style2="none"):
     if not T.get(tid):
         return "Chọn chủ đề trước."
-    T.update_fields(tid, flow=bool(flow_on), code3d=bool(code_on))
+    T.update_fields(tid, flow=bool(flow_on), code3d=bool(code_on), code_style=code_style or "auto",
+                    code_style2=code_style2 or "none")
     return ("✅ Đã lưu cho kênh này. Video **tạo mới** sẽ kế thừa: "
             + ("dùng Flow" if flow_on else "không gọi Flow") + ", "
-            + ("có cảnh code (Claude vẽ)" if code_on else "không có cảnh code") + ". Video đã có giữ nguyên.")
+            + (f"có cảnh code (Claude vẽ), phong cách: {(ST.get(code_style) or {}).get('name', 'tự chọn')}"
+               + (f", cảnh số liệu: {ST.STYLES[code_style2]['name']}" if code_style2 in ST.STYLES else "") if code_on
+               else "không có cảnh code") + ". Video đã có giữ nguyên.")
 
 
 def lib_backfill(tid):
@@ -1797,6 +1898,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                                   info="Mặc định theo kênh. Tắt: không gọi Flow, cảnh thiếu hình dùng đồ họa/cảnh code")
             code_on = gr.Checkbox(value=_sw0[1], label="Cảnh code (Claude vẽ hình hoạt họa)",
                                   info="Mặc định theo kênh. Bật: thêm khoảng 4-10 lượt Claude và 1-2 phút dựng mỗi cảnh")
+        code_style = gr.Dropdown(ST.choices(), value=_sw0[2], label="Phong cách hình (cảnh code)",
+                                 info="Mặc định theo kênh. Chỉ tác dụng khi bật Cảnh code; kiểu 3D dựng chậm hơn")
+        code_style2 = gr.Dropdown(ST.choices2(), value=_sw0[3], label="Phong cách phụ (cho cảnh số liệu)",
+                                  info="Chỉ cảnh mà trọng tâm là số liệu/phép tính dùng kiểu này, tối đa nửa video")
+        with gr.Accordion("Xem mẫu các phong cách", open=False):
+            gr.Image(str(ST_GALLERY) if ST_GALLERY.exists() else None, show_label=False, interactive=False)
         with gr.Row():
             images = gr.Checkbox(value=True, label="Ảnh minh họa bằng Flow (0 credit)")
             flow_video = gr.Checkbox(value=False, label="Clip video Flow cho cảnh mở đầu (~24 credit)")
@@ -1812,8 +1919,6 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             yt_privacy = gr.Dropdown(list(PRIVACY_CHOICES), value=list(PRIVACY_CHOICES)[0], label="Chế độ YouTube")
             yt_when = gr.Textbox(label="Hẹn giờ công khai (tùy chọn)", placeholder="2026-12-25T19:00:00+07:00")
         with gr.Row():
-            fmt = gr.Radio(list(FMT_CHOICES), value=list(FMT_CHOICES)[0], label="Định dạng")
-            minutes = gr.Slider(1, 12, value=8, step=0.5, label="Độ dài video dài (phút)")
             visual = gr.Radio(list(VISUAL_CHOICES), value=list(VISUAL_CHOICES)[0], label="Hình ảnh (video dài)")
             budget = gr.Number(value=300, label="Ngân sách credit Flow cả video", precision=0)
             review_on = gr.Checkbox(value=True, label="Biên tập, kiểm chứng và kiểm tra hình bằng Claude")
@@ -1822,12 +1927,21 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             style = gr.Dropdown(list(STYLE_CHOICES), value=list(STYLE_CHOICES)[0], label="Phong cách phụ đề")
             transition = gr.Dropdown(list(TRANS_CHOICES), value=list(TRANS_CHOICES)[0], label="Chuyển cảnh")
 
+    prog_box = gr.HTML()  # video nào đang dựng, bao nhiêu % (progress.py), tự làm mới mỗi 3 giây
+    prog_timer = gr.Timer(3)
+    prog_timer.tick(progress.banner, None, prog_box, show_progress="hidden")
+    demo.load(progress.banner, None, prog_box)
+
     with gr.Tabs() as tabs:
         with gr.Tab("Tạo video", id="create"):
             with gr.Row():
                 topic = gr.Textbox(label="Chủ đề video", placeholder="Ví dụ: Vì sao nên uống đủ nước mỗi ngày",
                                    scale=4)
                 go = gr.Button("Tạo video", variant="primary", scale=1)
+            with gr.Row():
+                fmt = gr.Radio(list(FMT_CHOICES), value=list(FMT_CHOICES)[0], label="Định dạng", scale=3)
+                minutes = gr.Slider(1, 12, value=8, step=0.5, label="Độ dài video dài (phút)", visible=False, scale=2)
+            fmt.change(lambda f: gr.update(visible=FMT_CHOICES.get(f) == "long"), fmt, minutes)
             status = gr.Markdown()
             with gr.Row():
                 with gr.Column(scale=3):
@@ -1838,7 +1952,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             desc = gr.Textbox(label="Mô tả", lines=4, buttons=["copy"])
             tags = gr.Textbox(label="Hashtag", buttons=["copy"])
             note = gr.Markdown()
-            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on],
+            go.click(create_video, [cat_sel, topic, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2],
                      [log, status, video, title, desc, tags, note], concurrency_id="pipeline")
 
         with gr.Tab("Duyệt", id="review"):
@@ -1935,6 +2049,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                         from_stage = gr.Dropdown(list(STAGE_VI.values()), value="Dựng", label="Chạy lại từ bước")
                         redo = gr.Button("Chạy lại", variant="secondary")
                         now_mg = gr.Button("Làm ngay bằng đồ họa", variant="secondary")
+                    stage_hint = gr.Markdown()
                     gr.Markdown("*Đổi giọng → chạy lại từ **Giọng đọc**. Đổi logo → chạy lại từ **Dựng** (không tốn credit). Muốn tạo lại ảnh một cảnh: xóa "
                                 "`jobs/<tên>/img/scene-N.jpg` rồi chạy lại từ **Ảnh/clip Flow**.*")
             with gr.Accordion("Sản phẩm phụ (video đã duyệt): bài viết web, carousel, podcast, gói đăng TikTok/Reels/Zalo", open=False):
@@ -1953,17 +2068,19 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             assign_btn.click(assign_job, [jobs, cat_sel, only_cat], [l_status, jobs, l_video, l_title, l_desc, l_tags, l_note])
             yt_btn.click(yt_publish, [jobs, yt_privacy, yt_when], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="youtube")
-            jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note])
+            jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(stage_choices, jobs, [from_stage, stage_hint])
             en_btn.click(localize_video, [jobs, en_cat], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="pipeline")
-            open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(bp_view, jobs, [bp_gal, bp_md])
+            open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(bp_view, jobs, [bp_gal, bp_md]).then(
+                stage_choices, jobs, [from_stage, stage_hint])
             bp_go.click(bp_make, jobs, [bp_gal, bp_md], concurrency_id="pipeline")
             bp_web.click(web_post, jobs, bp_md, concurrency_id="youtube")
             bp_fbb.click(bp_fb, jobs, bp_md, concurrency_id="youtube")
             now_mg.click(make_now_motion, jobs, [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="pipeline")
-            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on],
-                       [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline")
+            redo.click(rerun, [jobs, from_stage, lang, scenes, flow_video, images, max_credits, tts, piper_voice, vieneu_voice, style, transition, yt_auto, yt_privacy, yt_when, fmt, minutes, visual, budget, review_on, preview_on, flow_on, code_on, code_style, code_style2],
+                       [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note], concurrency_id="pipeline").then(
+                stage_choices, jobs, [from_stage, stage_hint])
 
         with gr.Tab("Phân tích", id="analyze"):
             gr.Markdown("Dán link **kênh YouTube** (vd `https://www.youtube.com/@tenkenh`), **kênh TikTok** "
@@ -2025,6 +2142,21 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 p_ok = gr.Button("Duyệt kế hoạch", variant="primary")
                 p_now = gr.Button("Sản xuất ngay các video đến hạn")
             p_msg = gr.Markdown()
+            with gr.Column(visible=False) as p_back_box:
+                p_back = gr.CheckboxGroup(choices=[], label="Mục đã bỏ (đang tích sẵn tất cả)")
+                p_back_go = gr.Button("Bật lại các mục đã tích")
+            with gr.Accordion("Làm ngay (ưu tiên chèn lịch)", open=True):
+                gr.Markdown("Chọn một mục trong kế hoạch **hoặc** gõ chủ đề mới rồi bấm **Làm ngay**: video được đưa lên khung "
+                            "đăng trống gần nhất (mục chưa làm đang giữ khung đó bị đẩy lùi) và sản xuất luôn, không cần duyệt cả "
+                            "kế hoạch. Gõ chủ đề mới thì ô chọn mục được bỏ qua.")
+                p_item = gr.Dropdown(choices=[], value=None, label="Mục trong kế hoạch")
+                with gr.Row():
+                    p_topic = gr.Textbox(label="Hoặc chủ đề mới", scale=3)
+                    p_fmt = gr.Radio(list(FMT_CHOICES), value=list(FMT_CHOICES)[0], label="Định dạng (chủ đề mới)", scale=2)
+                    p_min = gr.Slider(1, 12, value=8, step=0.5, label="Độ dài video dài (phút)", visible=False, scale=1)
+                p_go = gr.Button("Làm ngay", variant="primary")
+                p_go_msg = gr.Markdown()
+                p_fmt.change(lambda f: gr.update(visible=FMT_CHOICES.get(f) == "long"), p_fmt, p_min)
             with gr.Accordion("Chạy tự động mỗi đêm (Windows Task Scheduler)", open=False):
                 gr.Markdown("Mỗi đêm Windows tự chạy hàng đợi: lấy tối đa 2 video đến hạn trong kế hoạch đã duyệt. Trước khi chạy "
                             "tool tự kiểm tra Docker/Claude/ổ trống/Flow; lỗi thì báo về điện thoại (tab Cài đặt). Cần máy bật và "
@@ -2035,9 +2167,17 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     p_off = gr.Button("Tắt", variant="stop", scale=1)
                 p_task = gr.Markdown()
             p_view = gr.Markdown()
-            p_make.click(plan_make, [cat_sel, p_weeks, p_launch, p_prefer], [p_view, p_drop], concurrency_id="analyze")
-            p_ref.click(plan_view, cat_sel, [p_view, p_drop]).then(plan_task_status, cat_sel, p_task)
-            p_ok.click(plan_approve, [cat_sel, p_drop], [p_view, p_drop])
+            p_make.click(plan_make, [cat_sel, p_weeks, p_launch, p_prefer], [p_view, p_drop], concurrency_id="analyze").then(
+                plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            p_ref.click(plan_view, cat_sel, [p_view, p_drop]).then(plan_task_status, cat_sel, p_task).then(
+                plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            p_ok.click(plan_approve, [cat_sel, p_drop], [p_view, p_drop]).then(plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            p_back_go.click(plan_restore, [cat_sel, p_back], p_msg).then(plan_view, cat_sel, [p_view, p_drop]).then(
+                plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            p_go.click(plan_now, [cat_sel, p_item, p_topic, p_fmt, p_min], [p_go_msg, p_topic]).then(
+                plan_view, cat_sel, [p_view, p_drop]).then(plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            cat_sel.change(plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            demo.load(plan_pick, cat_sel, [p_item, p_back, p_back_box])
             p_now.click(plan_run_now, cat_sel, p_msg)
             p_on.click(plan_task_on, [cat_sel, p_at], p_task)
             p_off.click(plan_task_off, cat_sel, p_task)
@@ -2292,6 +2432,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 with gr.Row():
                     ch_flow = gr.Checkbox(label="Dùng Google Flow", value=True)
                     ch_code = gr.Checkbox(label="Cảnh code (Claude vẽ)", value=False)
+                ch_style = gr.Dropdown(ST.choices(), value="auto", label="Phong cách hình (cảnh code) của kênh")
+                ch_style2 = gr.Dropdown(ST.choices2(), value="none", label="Phong cách phụ của kênh (cho cảnh số liệu)")
                 ch_sw_msg = gr.Markdown()
             with gr.Accordion("Thư viện ảnh/clip của kênh: dùng lại thay vì tạo mới bằng Flow", open=False):
                 gr.Markdown("Khi bạn **duyệt** video, ảnh/clip Flow của các cảnh đạt QA được lưu vào thư viện riêng của kênh (thư "
@@ -2328,9 +2470,11 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             fb_sv.click(fb_save, [t_sel, fb_pid, fb_tok], [fb_msg, fb_tok])
             fb_ck.click(fb_state, t_sel, fb_msg)
             t_sel.change(fb_auto_get, t_sel, fb_auto)
-            t_sel.change(media_sw, t_sel, [ch_flow, ch_code])
-            ch_flow.input(media_sw_save, [t_sel, ch_flow, ch_code], ch_sw_msg)
-            ch_code.input(media_sw_save, [t_sel, ch_flow, ch_code], ch_sw_msg)
+            t_sel.change(media_sw, t_sel, [ch_flow, ch_code, ch_style, ch_style2])
+            ch_flow.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
+            ch_style2.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
+            ch_style.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
+            ch_code.input(media_sw_save, [t_sel, ch_flow, ch_code, ch_style, ch_style2], ch_sw_msg).then(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])
             t_sel.change(lib_view, t_sel, [lib_md, lib_gal, lib_on])
             lib_on.input(lib_toggle, [t_sel, lib_on], lib_md)
             lib_fill.click(lib_backfill, t_sel, [lib_md, lib_gal])
@@ -2362,6 +2506,23 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 env_btn = gr.Button("Kiểm tra sức khỏe", variant="primary")
             env_msg = gr.Markdown()
             env_btn.click(ops_health, [cat_sel, env_flow, env_fix], env_msg)
+            with gr.Accordion("Model Claude cho từng tác vụ (model + effort)", open=False):
+                gr.Markdown("Mỗi lần tool gọi Claude Code (`claude -p`) dùng model và effort ở bảng này. Sửa cột **Model** "
+                            "(`opus`, `sonnet`, `haiku`, `fable`, để trống = mặc định của Claude Code) và **Effort** (`low`, "
+                            "`medium`, `high`, `xhigh`, `max`, để trống = mặc định của model) rồi bấm **Lưu**. Opus và effort "
+                            "cao viết tốt hơn nhưng chậm hơn và dùng hết lượt của gói nhanh hơn; chọn `opus`/`fable` thì khi "
+                            "hết lượt Claude Code tự chuyển sang `sonnet`. Áp dụng cho lần gọi tiếp theo, không cần khởi động lại.")
+                m_lean = gr.Checkbox(value=llm.lean_on(), label="Chế độ gọn: không nạp MCP, skill và lời nhắc hệ thống dài của Claude Code "
+                                     "cho các lệnh của tool (giảm ~85.000 → ~1.000-4.000 token nền mỗi lần gọi; nên bật)")
+                m_lean.change(lambda v: llm.save(llm.load(), bool(v)), m_lean, None)
+                m_tab = gr.Dataframe(value=llm.table(), headers=["Tác vụ", "Model", "Effort", "Đề xuất", "Lý do"],
+                                     datatype=["str"] * 5, interactive=True, static_columns=[0, 3, 4], wrap=True)
+                with gr.Row():
+                    m_save = gr.Button("Lưu", variant="primary")
+                    m_reset = gr.Button("Dùng lại giá trị đề xuất")
+                m_msg = gr.Markdown()
+                m_save.click(llm.save_table, m_tab, m_msg).then(llm.table, None, m_tab)
+                m_reset.click(lambda: (llm.reset(), "✅ Đã về giá trị đề xuất.")[1], None, m_msg).then(llm.table, None, m_tab)
             with gr.Accordion("Báo về điện thoại (tùy chọn)", open=False):
                 gr.Markdown("Gửi **trạng thái ngắn** khi hàng đợi bắt đầu/xong/lỗi, Flow cần đăng nhập, ổ đầy. Không gửi nội dung "
                             "video hay thông tin đăng nhập. Chọn một trong hai (hoặc cả hai):\n"
@@ -2430,7 +2591,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             stop_msg = gr.Markdown()
             stop_btn.click(shutdown_app, None, stop_msg)
 
-    cat_sel.change(media_sw, cat_sel, [flow_on, code_on])  # kế thừa công tắc từ kênh
+    cat_sel.change(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])  # kế thừa công tắc từ kênh
+    demo.load(media_sw, cat_sel, [flow_on, code_on, code_style, code_style2])  # tải lại trang: lấy công tắc đang lưu
     cat_sel.change(jobs_update, [cat_sel, only_cat], jobs)
     cat_sel.change(lambda c: gr.update(choices=list_analyses(c), value=None), cat_sel, a_old)
     demo.load(lambda: gr.update(choices=topic_choices()), None, cat_sel)

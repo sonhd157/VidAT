@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent
 from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
 import topics as T  # noqa: E402
+import progress  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
 STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "sources", "meta", "ads", "publish"]
@@ -247,8 +248,9 @@ def stage_script(job: Path, args) -> None:
         last = ""
         for attempt in range(1, 3):
             __import__('usage').note(claude_calls=1)
-            r = run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""], cwd=job,
+            r = run(__import__("llm").cmd("script", "--max-turns", "1", "--tools", ""), cwd=job,
                     timeout=1200, input=prompt)
+            __import__("llm").check(r)
             last = r.stdout
             try:
                 data = extract_json(r.stdout)
@@ -296,7 +298,7 @@ def improve_hook(data: dict, cat: dict | None) -> None:
     sc = data["scenes"][0]
     rest = " / ".join(x["text"][:160] for x in data["scenes"][1:4])
     try:
-        res = ask_claude(HOOK_PROMPT.format(
+        res = ask_claude(task="hook", prompt=HOOK_PROMPT.format(
             fmt="dài" if data.get("format") == "long" else "Shorts", lang="Việt" if data.get("lang", "vi") == "vi" else "Anh",
             channel=(cat or {}).get("name", ""), audience=((cat or {}).get("desc") or "")[:160],
             title=data.get("title", ""), thumb=data.get("thumbnail_text", ""), hook=sc["text"], rest=rest,
@@ -379,8 +381,9 @@ def stage_review(job: Path, args) -> None:
     rv = None
     for attempt in range(1, 3):
         __import__('usage').note(claude_calls=1)
-        r = run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""], cwd=job,
+        r = run(__import__("llm").cmd("review", "--max-turns", "1", "--tools", ""), cwd=job,
                 timeout=1200, input=prompt)
+        __import__("llm").check(r)
         try:
             rv = extract_json(r.stdout)
             break
@@ -1097,7 +1100,10 @@ def stage_compose(job: Path, args) -> None:
         try:
             import explainer
             explainer.make_scenes(job, proj, script, timing, lambda i: media_of(i)[0].exists() or media_of(i)[1] is not None,
-                                  C.XFADE, log=log)
+                                  C.XFADE, log=log, progress=lambda f, d: progress.step(job, f, d),
+                                  style=getattr(args, "code_style", None) or "auto",
+                                  style2=getattr(args, "code_style2", None) or "none",
+                                  accent=(T.get(getattr(args, "category", None) or T.job_category(job)) or {}).get("accent") or "")
         except Exception as e:  # noqa: BLE001
             log(f"Cảnh code lỗi ({str(e)[:150]}), dùng đồ họa chuyển động")
 
@@ -1119,7 +1125,8 @@ def stage_compose(job: Path, args) -> None:
         if sc.get("flow_prompt") and not flow_file.exists():
             flow_list.append(f"- Cảnh {i + 1} -> lưu thành `scene-{i + 1}.mp4` (9:16, ~{tm['dur']:.0f}s): {sc['flow_prompt']}")
         if flow_file.exists():
-            return "video", f"assets/flow/scene-{i + 1}.mp4", ""
+            code = (job / "code3d" / flow_file.name).exists() and not (job / "flow" / flow_file.name).exists()
+            return "code" if code else "video", f"assets/flow/scene-{i + 1}.mp4", ""
         if img_file:
             return "img", f"assets/img/{img_file.name}", ""
         if sc.get("mg") and not getattr(args, "no_motion", False):
@@ -1140,6 +1147,43 @@ def stage_compose(job: Path, args) -> None:
 # ---------------------------------------------------------------- stage 4/5: check + render
 def hf(args_list: list[str], cwd: Path, timeout: int = 900) -> subprocess.CompletedProcess:
     return run(["npx", "--yes", f"hyperframes@{HF_VERSION}"] + args_list, cwd=cwd, timeout=timeout)
+
+
+def hf_render(args_list: list[str], cwd: Path, job: Path, lo: float = 0.0, hi: float = 1.0,
+              timeout: int = 1800, label: str = "") -> subprocess.CompletedProcess:
+    """Như hf() nhưng đọc dòng ra theo thời gian thực để báo % render (progress.json); % tính từ chữ "NN%" hoặc
+    "frame x/y" trong đầu ra của HyperFrames, nằm trong khoảng lo..hi của bước render."""
+    import threading
+
+    exe = shutil.which("npx") or "npx"
+    p = subprocess.Popen([exe, "--yes", f"hyperframes@{HF_VERSION}"] + args_list, cwd=cwd, env=ENV, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    lines: list[str] = []
+    t0, last = time.time(), 0.0
+
+    def watchdog() -> None:
+        while p.poll() is None:
+            if time.time() - t0 > timeout:
+                p.kill()
+                return
+            time.sleep(5)
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    for ln in p.stdout:  # type: ignore[union-attr]
+        lines.append(ln)
+        f = None
+        m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", ln)
+        if m:
+            f = min(float(m.group(1)), 100.0) / 100
+        else:
+            m2 = re.search(r"frame\s*(\d+)\s*/\s*(\d+)", ln, re.I)
+            if m2 and int(m2.group(2)):
+                f = int(m2.group(1)) / int(m2.group(2))
+        if f is not None and time.time() - last > 1:
+            last = time.time()
+            progress.step(job, lo + (hi - lo) * f, f"{label}{int(f * 100)}%".strip())
+    p.wait()
+    return subprocess.CompletedProcess(p.args, p.returncode, "".join(lines), "")
 
 
 def stage_check(job: Path, args) -> None:
@@ -1182,8 +1226,9 @@ def render_chunks(job: Path, proj: Path, base: list[str], total: float) -> None:
         part = out / f"part-{i:02d}.mp4"
         part.unlink(missing_ok=True)
         log(f"  đoạn {i + 1}/{n}: {t:.0f}s-{e:.0f}s")
-        r = hf(["render"] + base + ["--start", f"{t:g}", "--end", f"{e:g}", "--output", f"out/{part.name}"], proj,
-               timeout=3 * 3600)
+        progress.step(job, i / n, f"đoạn {i + 1}/{n}")
+        r = hf_render(["render"] + base + ["--start", f"{t:g}", "--end", f"{e:g}", "--output", f"out/{part.name}"], proj,
+                      job, i / n, (i + 1) / n, timeout=3 * 3600, label=f"đoạn {i + 1}/{n} ")
         if not part.exists():
             (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
             raise SystemExit(f"Render đoạn {i + 1} lỗi, xem render.log")
@@ -1254,7 +1299,8 @@ def _render(job: Path, proj: Path, work: Path, mode: list, args) -> None:
     if workers != "auto" and total > CHUNK_S * 1.3:
         render_chunks(job, work, mode + extra, total)
     else:
-        r = hf(["render"] + mode + extra + ["--output", "out/final.mp4"], work, timeout=4 * 3600 if long else 1800)
+        r = hf_render(["render"] + mode + extra + ["--output", "out/final.mp4"], work, job,
+                      timeout=4 * 3600 if long else 1800)
         if not final.exists():
             (job / "render.log").write_text(r.stdout + r.stderr, encoding="utf-8")
             raise SystemExit("Render lỗi, xem render.log")
@@ -1345,7 +1391,7 @@ def stage_thumb(job: Path, args) -> None:
         rows = "; ".join(f"{k}: {s['scenes'][k - 1].get('image_prompt', '')[:90]}" for k in list(imgs)[:40]
                          if k - 1 < len(s["scenes"]))
         try:
-            res = ask_claude(THUMB_PROMPT.format(title=s.get("title", ""), text=text0, scenes=rows,
+            res = ask_claude(task="thumb", prompt=THUMB_PROMPT.format(title=s.get("title", ""), text=text0, scenes=rows,
                                                  lang_name=__import__("i18n").LANG_NAME.get(s.get("lang", "vi"), "tiếng Việt")),
                              timeout=300)
             for k, t in enumerate(res.get("thumbs", [])[:3]):
@@ -1620,23 +1666,13 @@ class resource_lock:
 
 
 def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
-        return str(pid) in r.stdout
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return progress.alive(pid)
 
 
 # tùy chọn được nhớ theo job: chạy lại (sửa theo yêu cầu, hàng đợi, nút "chạy lại từ bước") không cần nhập lại
 PERSIST = ["lang", "tts", "vieneu_voice", "piper_voice", "rate", "scenes", "format", "minutes", "visual", "flow_budget",
            "video_model", "no_review", "no_qa", "no_ads", "no_kit", "no_seo", "no_sources", "no_music", "no_sfx", "preview", "music_volume", "images", "no_flow", "flow", "max_credits",
-           "style", "transition", "no_code3d"]
+           "style", "transition", "no_code3d", "code_style", "code_style2"]
 
 
 def remember_opts(job: Path, args, ap) -> None:
@@ -1663,6 +1699,10 @@ def remember_opts(job: Path, args, ap) -> None:
         args.no_flow = False
     if args.code3d:
         args.no_code3d = False
+    if not args.code_style:  # phong cách cảnh code: chưa chọn thì theo kênh
+        args.code_style = sw["code_style"]
+    if not args.code_style2:
+        args.code_style2 = sw["code_style2"]
     if args.format == "long" and args.rate == "+0%" and __import__("groups").senior(T.get(getattr(args, "category", None) or T.job_category(job))):
         args.rate = "-10%"  # chỉ kênh khán giả lớn tuổi đọc chậm hơn
     d["opts"] = {k: getattr(args, k) for k in PERSIST}
@@ -1697,6 +1737,20 @@ def plan_prompt(p: dict, lang: str) -> str:
             out += (f" Câu CUỐI của cảnh cuối mời người xem xem tập sau về \"{p['next_topic']}\": một câu ngắn, tự nhiên "
                     "(vd \"Tập sau, mình sẽ cùng tìm hiểu ...\"), không ép, không hứa hẹn quá mức.")
     return out
+
+
+def _set_waiting_claude(job: Path, stage: str | None, msg: str = "", reset_at: str = "") -> None:
+    """job.json waiting_claude = video dừng vì hết lượt Claude ở bước `stage` (bền qua khi tắt máy); None = xóa."""
+    d = _job_json(job)
+    if stage is None:
+        if d.pop("waiting_claude", None) is None:
+            return
+    else:
+        old = d.get("waiting_claude") or {}
+        d["waiting_claude"] = {"stage": stage, "msg": msg[:300], "reset_at": reset_at,
+                               "since": old.get("since") or time.strftime("%Y-%m-%dT%H:%M:%S"),
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    (job / "job.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def mark_failed(job: Path, stage: str | None, err: BaseException | None) -> None:
@@ -1773,6 +1827,10 @@ def main() -> None:
     ap.add_argument("--no-library", action="store_true", help="không dùng lại ảnh/clip từ thư viện kênh (library.py)")
     ap.add_argument("--no-code3d", action="store_true",
                     help="cảnh thiếu hình không dựng bằng hình hoạt họa code (explainer.py), dùng thẻ đồ họa (motion.py)")
+    ap.add_argument("--code-style", choices=__import__("styles").ids(),
+                    help="phong cách hình của cảnh code (styles.py); bỏ trống = theo kênh")
+    ap.add_argument("--code-style2", choices=__import__("styles").ids() + ["none"],
+                    help="phong cách phụ cho cảnh số liệu; none = không dùng; bỏ trống = theo kênh")
     ap.add_argument("--code3d", action="store_true",
                     help="bật cảnh code dù kênh đang tắt (mặc định theo công tắc của kênh, xem topics.media_switches)")
     ap.add_argument("--use-flow", action="store_true", help="bật Flow dù kênh đang tắt (mặc định theo công tắc của kênh)")
@@ -1836,18 +1894,30 @@ def main() -> None:
     if cat and cat.get("lang") and not (job / "script.json").exists() and args.lang == ap.get_default("lang"):
         args.lang = cat["lang"]  # kênh tiếng Anh: video mới mặc định tiếng Anh
     os.environ["VIDAT_JOB"] = str(job)  # usage.py: chi phí ghi vào đúng video này
+    _set_waiting_claude(job, None)  # chạy lại thì thôi "chờ lượt"; hết lượt nữa sẽ ghi lại
     log(f"Job: {job}" + (f"  |  chủ đề chính: {cat['name']}" if cat else "  |  chưa gắn chủ đề chính"))
     k = 0
+    progress.start(job, stages)
     while k < len(stages):
         st = stages[k]
         log(f"== {st}")
         t0 = time.time()
+        progress.begin(job, st, stages)
         try:
             with resource_lock(LOCK_OF.get(st)):
                 FUNCS[st](job, args)
+        except __import__("llm").ClaudeLimit as e:  # hết lượt Claude: dừng tại bước này, làm tiếp sau (kể cả sau khi tắt máy)
+            mark_failed(job, st, e)
+            _set_waiting_claude(job, st, e.msg, e.reset_at)
+            progress.finish(job, "waiting_claude", e.msg)
+            log(f"HẾT LƯỢT CLAUDE, CHỜ: video dừng ở bước '{st}', kết quả các bước trước và các cảnh đã dựng được giữ nguyên. "
+                "Khi có lượt: tab Thư viện → Chạy lại từ bước đó (hoặc hàng đợi lần sau tự làm tiếp)." + (f" Dự kiến có lại: {e.reset_at}." if e.reset_at else ""))
+            sys.exit(__import__("llm").EXIT_LIMIT)
         except BaseException as e:
             mark_failed(job, st, e)
+            progress.finish(job, "failed", str(e))
             raise
+        progress.end(job, st)
         __import__("usage").note(stage_seconds={st: time.time() - t0})
         k += 1
         if getattr(args, "_defer", False):  # chờ hình: chỉ làm tiếp các bước chỉ cần Claude rồi dừng
@@ -1860,12 +1930,15 @@ def main() -> None:
             args._rerun_from = None
             stages = STAGES[STAGES.index(back):]
             k = 0
+            progress.start(job, stages)
     mark_failed(job, None, None)
     if getattr(args, "_waiting", False):
+        progress.finish(job, "waiting")
         log("CHỜ HÌNH: đã làm phần chỉ cần Claude, video sẽ được làm tiếp khi Flow dùng được "
             f"(hoặc bấm 'Làm ngay bằng đồ họa' trong Thư viện)")
         return
     _set_waiting(job, None)
+    progress.finish(job, "done")
     log("XONG")
     if args.shorts_after and not args.only_stage and args.format == "long":
         log("== Cắt 3 Shorts dẫn về video này")

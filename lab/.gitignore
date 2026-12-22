@@ -24,6 +24,7 @@ tools/mock_site_data/
 library/
 .render-stage/
 browser.txt
+llm.json
 
 # bộ dựng cảnh code: chỉ node_modules không commit (npm install trong vendor/explainer-video)
 vendor/*/node_modules/

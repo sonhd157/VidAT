@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+import progress  # noqa: E402
 from storage import JOBS  # noqa: E402
 PY = sys.executable
 
@@ -129,14 +130,17 @@ def _drop_opts(args: list[str], names: tuple[str, ...]) -> list[str]:
     return out
 
 
+LIMIT_HIT = False  # pipeline thoát mã 77: hết lượt Claude -> dừng cả hàng đợi (video còn lại cũng không chạy được)
+
+
 def waiting_jobs(category: str) -> list[str]:
-    """Video đang chờ hình của kênh, khung đăng đã định sớm nhất trước (chưa có khung thì theo ngày bắt đầu chờ)."""
+    """Video đang chờ (hình Flow hoặc lượt Claude) của kênh, khung đăng đã định sớm nhất trước (chưa có khung thì theo ngày bắt đầu chờ)."""
     import topics as T
 
     rows = []
     for d in JOBS.iterdir() if JOBS.exists() else []:
         st = job_state(d.name) if d.is_dir() else {}
-        w = st.get("waiting_media")
+        w = st.get("waiting_media") or st.get("waiting_claude")
         if w and T.job_category(d) == category:
             rows.append(((st.get("plan") or {}).get("slot") or "9999", w.get("since", ""), d.name))
     return [r[2] for r in sorted(rows)]
@@ -147,6 +151,10 @@ def run_one(t: str, slug: str, category: str, args: list[str]) -> bool:
                        **OUT)
     if r.returncode == 0:
         return True
+    if r.returncode == 77:
+        global LIMIT_HIT
+        LIMIT_HIT = True
+        return False
     err = job_state(slug).get("last_error") or {}
     st = err.get("stage")
     if not st:
@@ -161,6 +169,17 @@ def run_one(t: str, slug: str, category: str, args: list[str]) -> bool:
     r = subprocess.run([PY, "-u", str(ROOT / "pipeline.py"), "--slug", slug, "--category", category,
                         "--from-stage", st, *args], cwd=ROOT, **OUT)
     return r.returncode == 0
+
+
+def _limit_stop(category: str, st: dict, slug: str) -> None:
+    import ops
+
+    w = st.get("waiting_claude") or {}
+    log(f"HẾT LƯỢT CLAUDE: dừng hàng đợi. Video '{slug}' dừng ở bước '{w.get('stage', '?')}', đang CHỜ LƯỢT (không mất gì); "
+        "lần chạy hàng đợi sau (hoặc bấm Chạy lại ở tab Thư viện) sẽ làm tiếp từ đúng bước đó."
+        + (f" Dự kiến có lại: {w['reset_at']}." if w.get("reset_at") else ""))
+    ops.notify("Hết lượt Claude, chờ", f"Video {slug[:50]} dừng ở bước {w.get('stage', '?')}. Hàng đợi dừng, lần chạy sau làm tiếp."
+               + (f" Có lại khoảng {w['reset_at']}." if w.get("reset_at") else ""), "warn")
 
 
 def main() -> None:
@@ -195,15 +214,14 @@ def _main() -> None:
     ap.add_argument("--max", type=int, default=2, help="--from-plan: tối đa số video mỗi lần chạy")
     ap.add_argument("--log-auto", action="store_true",
                     help="ghi nhật ký vào jobs/batch-*.log và giữ khóa hàng đợi (dùng khi Task Scheduler chạy ngầm)")
+    ap.add_argument("--item", help="chỉ làm đúng mục này trong lịch nội dung (nút Làm ngay; không cần duyệt kế hoạch)")
     a = ap.parse_args(argv)
     if a.log_auto:
         lock = JOBS / ".batch.json"
         if lock.exists():
             try:
                 pid = json.loads(lock.read_text(encoding="utf-8")).get("pid", 0)
-                r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if str(pid) in r.stdout:
+                if progress.alive(int(pid)):
                     sys.exit("Đang có hàng đợi khác chạy")
             except (ValueError, OSError):
                 pass
@@ -220,7 +238,16 @@ def _main() -> None:
     if a.from_plan:  # chạy theo lịch (thường là qua đêm): việc nhà trước khi sản xuất
         housekeeping(a.category)
 
-    if a.from_plan:
+    if a.item:
+        import planner
+
+        items = [i for i in planner.load(a.category).get("items", []) if i["id"] == a.item]
+        if not items:
+            sys.exit(f"Không thấy mục '{a.item}' trong lịch nội dung")
+        topics = [(i["topic"], planner.item_args(i)) for i in items]
+        plan_ids = {i["topic"]: i["id"] for i in items}
+        a.allow_similar = True  # người dùng tự chọn làm, giao diện đã cảnh báo trùng
+    elif a.from_plan:
         import planner
 
         items = planner.due(a.category, a.ahead)[:a.max]
@@ -250,7 +277,8 @@ def _main() -> None:
     from pipeline import slugify
 
     log("Kiểm tra môi trường trước khi chạy...")
-    checks = ops.health(a.category, flow="--no-flow" not in extra, need_upload="--upload" in extra, fix=True, log=log)
+    channel_flow = T.media_switches(T.get(a.category))["flow"]  # kênh tắt Flow thì khỏi kiểm tra/báo đăng nhập
+    checks = ops.health(a.category, flow=channel_flow and "--no-flow" not in extra, need_upload="--upload" in extra, fix=True, log=log)
     for c in checks:
         log(f"  {c['level']:5} {c['name']}: {c['msg']}")
     bad = ops.blocking(checks)
@@ -258,7 +286,7 @@ def _main() -> None:
         ops.notify("Hàng đợi KHÔNG chạy", "; ".join(f"{c['name']}: {c['msg']}" for c in bad), "error")
         sys.exit("Môi trường chưa sẵn sàng: " + "; ".join(c["name"] for c in bad))
     flow_off = "--no-flow" in extra or "--flow-limit" in extra and extra[extra.index("--flow-limit") + 1:][:1] == ["motion"]
-    if "--no-flow" not in extra and not ops.flow_ok(checks):
+    if channel_flow and "--no-flow" not in extra and not ops.flow_ok(checks):
         extra.append("--defer-media")
         ops.notify("Flow cần đăng nhập lại", "Hàng đợi vẫn chạy: video mới làm trước phần kịch bản/giọng rồi CHỜ HÌNH "
                    "(sát giờ đăng thì dựng bằng đồ họa). Đăng nhập Flow ở tab Cài đặt, lần chạy sau sẽ làm tiếp.", "warn")
@@ -298,18 +326,25 @@ def _main() -> None:
     from pipeline import media_urgent
 
     resumed = 0
-    for slug in waiting_jobs(a.category):
+    for slug in [] if a.item else waiting_jobs(a.category):
         if a.from_plan and resumed >= a.max:
             break
-        why = media_urgent(JOBS / slug)
-        if "--defer-media" in extra and not why:
+        st0 = job_state(slug)
+        wc = st0.get("waiting_claude")
+        why = None if wc else media_urgent(JOBS / slug)
+        if "--defer-media" in extra and not why and not wc:
             log(f"Chờ hình tiếp: {slug} (Flow chưa dùng được)")
             continue
-        log(f"=== Làm tiếp video chờ hình: {slug}" + (f" ({why}, dựng bằng đồ họa)" if why and "--defer-media" in extra else ""))
+        log(f"=== Làm tiếp video chờ " + (f"lượt Claude (từ bước {wc.get('stage')}): " if wc else "hình: ") + slug
+            + (f" ({why}, dựng bằng đồ họa)" if why and "--defer-media" in extra else ""))
         t0 = time.time()
         _set_current(slug)
-        ok = run_one("", slug, a.category, ["--from-stage", "media", *_drop_opts(extra, ("--format", "--minutes"))])
+        ok = run_one("", slug, a.category, ["--from-stage", (wc or {}).get("stage") or "media",
+                                            *_drop_opts(extra, ("--format", "--minutes"))])
         _set_current(None)
+        if LIMIT_HIT:
+            _limit_stop(a.category, job_state(slug), slug)
+            break
         st = job_state(slug)
         item = (st.get("plan") or {}).get("item")
         waiting = bool(st.get("waiting_media"))
@@ -360,6 +395,13 @@ def _main() -> None:
         ok = run_one(t, slug, a.category, [*own, *extra])
         _set_current(None)
         st = job_state(slug)
+        if LIMIT_HIT:
+            if t in plan_ids:
+                planner.mark(a.category, plan_ids[t], "waiting", slug)
+            results.append({"topic": t, "slug": slug, "ok": False, "limit": True,
+                            "minutes": round((time.time() - t0) / 60, 1)})
+            _limit_stop(a.category, st, slug)
+            break
         waiting = ok and bool(st.get("waiting_media"))
         if t in plan_ids:
             planner.mark(a.category, plan_ids[t], "waiting" if waiting else "made" if ok else "failed", slug)

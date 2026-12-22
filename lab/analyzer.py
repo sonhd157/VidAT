@@ -162,13 +162,18 @@ def compact(data: dict) -> str:
     return s[:24000]
 
 
-def ask_claude(prompt: str, timeout: int = 400) -> dict:
+def ask_claude(prompt: str, timeout: int = 400, task: str | None = None) -> dict:
+    """task: tác vụ trong llm.py (model + effort); bỏ trống thì đoán theo module đã gọi."""
+    import llm
+
+    cmd = llm.cmd(task or llm.task_from_caller(), "--max-turns", "1", "--tools", "")
     last = ""
     for attempt in range(1, 3):
         __import__('usage').note(claude_calls=1)
-        r = subprocess.run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""],
+        r = subprocess.run(cmd,
                            input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=timeout, cwd=str(OUT))
+        llm.check(r)
         last = r.stdout
         a, b = last.find("{"), last.rfind("}")
         if a >= 0 and b > a:
@@ -180,12 +185,15 @@ def ask_claude(prompt: str, timeout: int = 400) -> dict:
     raise RuntimeError("Claude không trả JSON hợp lệ:\n" + last[:500])
 
 
-def ask_claude_text(prompt: str, timeout: int = 400) -> str:
+def ask_claude_text(prompt: str, timeout: int = 400, task: str | None = None) -> str:
+    import llm
+
     OUT.mkdir(parents=True, exist_ok=True)
     __import__('usage').note(claude_calls=1)
-    r = subprocess.run(["claude", "-p", "--no-session-persistence", "--max-turns", "1", "--tools", ""],
+    r = subprocess.run(llm.cmd(task or llm.task_from_caller(), "--max-turns", "1", "--tools", ""),
                        input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=timeout, cwd=str(OUT))
+    llm.check(r)
     if r.returncode != 0 or not r.stdout.strip():
         raise RuntimeError("Claude không trả lời: " + (r.stderr or "")[:300])
     return r.stdout.strip()

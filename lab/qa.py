@@ -120,8 +120,9 @@ def run_qa(job: Path, args, *, log, run, extract_json, category) -> None:
             res = None
             for attempt in (1, 2):
                 __import__('usage').note(claude_calls=1)
-                r = run(["claude", "-p", "--no-session-persistence", "--max-turns", str(len(lines) + 8),
-                         "--tools", "Read", "--allowedTools", "Read"], cwd=prev_dir, timeout=1200, input=prompt)
+                r = run(__import__("llm").cmd("qa", "--max-turns", str(len(lines) + 8),
+                         "--tools", "Read", "--allowedTools", "Read"), cwd=prev_dir, timeout=1200, input=prompt)
+                __import__("llm").check(r)
                 try:
                     res = extract_json(r.stdout)
                     break

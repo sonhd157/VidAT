@@ -10,10 +10,14 @@ import { mountPlayerHUD } from "./player.js";
 export const ASPECT_PRESETS = {
   "16:9": { width: 1920, height: 1080, safeX: 96, safeTop: 72, safeBottom: 92, isPortrait: false },
   "9:16": { width: 1080, height: 1920, safeX: 72, safeTop: 140, safeBottom: 220, isPortrait: true },
+  // VidAT: "band" = dải giữa khung video, phần trên/dưới dành cho tiêu đề và phụ đề (ghép lại bằng ffmpeg)
+  "band-9:16": { width: 1080, height: 740, safeX: 40, safeTop: 24, safeBottom: 24, isPortrait: false },
+  "band-16:9": { width: 1920, height: 600, safeX: 80, safeTop: 20, safeBottom: 20, isPortrait: false },
 };
 
 export function parseAspectParam(raw) {
   if (!raw) return "16:9";
+  if (String(raw).startsWith("band-")) return ASPECT_PRESETS[raw] ? String(raw) : "16:9";
   const v = String(raw).toLowerCase().replace("x", ":");
   if (v === "9:16" || v === "portrait" || v === "vertical" || v === "shorts") return "9:16";
   return "16:9";

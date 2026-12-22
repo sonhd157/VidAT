@@ -25,7 +25,7 @@ try {
   page.on("console", (m) => {
     if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.add(`console: ${m.text().slice(0, 200)}`);
   });
-  await page.goto(`${srv.baseUrl}${resolved.urlPath}?aspect=9:16&capture=1`, { waitUntil: "load", timeout: 20000 });
+  await page.goto(`${srv.baseUrl}${resolved.urlPath}?aspect=${encodeURIComponent(process.argv[4] || "9:16")}&capture=1`, { waitUntil: "load", timeout: 20000 });
   await page.waitForTimeout(1200);
   ready = await page.evaluate(() => window.READY === true);
   if (ready) {

@@ -67,12 +67,15 @@ def url_alive(url: str) -> bool | None:
     return False
 
 
-def _ask(prompt: str, cwd: Path, timeout: int = 1200) -> dict:
+def _ask(prompt: str, cwd: Path, timeout: int = 1200, task: str | None = None) -> dict:
+    import llm
+
     __import__('usage').note(claude_calls=1)
-    r = subprocess.run(["claude", "-p", "--no-session-persistence", "--max-turns", "30",
-                        "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"],
+    r = subprocess.run(llm.cmd(task or llm.task_from_caller(), "--max-turns", "30",
+                        "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"),
                        input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=timeout, cwd=str(cwd))
+    llm.check(r)
     t = r.stdout
     a, b = t.find("{"), t.rfind("}")
     if a < 0 or b <= a:

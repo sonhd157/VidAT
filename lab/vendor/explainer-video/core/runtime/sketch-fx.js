@@ -11,10 +11,16 @@
 
 import { clamp, lerp, noise2D, withAlpha } from "./motion.js";
 
+// VidAT: điểm vẽ nhận cả [x, y] lẫn {x, y} (mã Claude viết hay dùng dạng đối tượng)
+function _pts(points) {
+  return Array.isArray(points) ? points.map((p) => (Array.isArray(p) ? p : [p.x, p.y])) : points;
+}
+
 /**
  * Draws a polyline progressively (`progress: 0..1`) with dusty chalkboard multi-bristle texture.
  */
 export function drawChalkStroke(ctx, points, progress = 1, opts = {}) {
+  points = _pts(points);
   if (!points || points.length < 2 || progress <= 0.005) return;
   const { color = "#F8FAFC", width = 4.5, roughness = 2.2, seed = 17, alpha = 0.92 } = opts;
 
@@ -87,6 +93,7 @@ export function drawSketchCircle(ctx, cx, cy, rx, ry, progress = 1, opts = {}) {
  * Chisel-tip whiteboard / notebook marker stroke with subtle double-pass ink character.
  */
 export function drawMarkerStroke(ctx, points, progress = 1, opts = {}) {
+  points = _pts(points);
   if (!points || points.length < 2 || progress <= 0.005) return;
   const { color = "#111827", width = 5, wobble = 1.4, seed = 23, alpha = 0.96 } = opts;
 

@@ -12,3 +12,8 @@ bỏ `--no-sandbox` ngoài Linux, thêm `core/render/probe.mjs` (chạy thử c�
 
 Chạy bằng Node + Chrome + ffmpeg có sẵn trên máy, không Docker. Cài một lần: `npm install` trong thư mục này
 (chỉ `playwright-core`, ~14 MB, không tải trình duyệt). Dùng qua `lab/explainer.py`; thử: `python explainer.py --selftest`.
+
+Sửa của VidAT (22/12/2026): thêm khung `band-9:16` (1080x740) và `band-16:9` (1920x600) trong `stage.js`,
+`render-video.mjs`, `readcheck.mjs`, `probe.mjs` (nhận khung ở tham số thứ hai) để cảnh không đè lên tiêu đề/phụ đề.
+
+Sửa của VidAT (22/12/2026): `sketch-fx.js` — `drawChalkStroke`/`drawMarkerStroke` nhận điểm dạng `{x, y}` ngoài `[x, y]`; cài thêm `three` (npm) cho cảnh 3D.

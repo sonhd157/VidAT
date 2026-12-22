@@ -282,6 +282,13 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
     keep = [i for i in old.get("items", []) if i.get("status") in ("queued", "made", "waiting")]  # đã sản xuất: giữ nguyên
     taken = {i["publish"][:16] for i in keep}
     slots = [s for s in R.free_slots(tid, per_week * weeks + len(keep)) if s[:16] not in taken][:per_week * weeks]
+    short_slots: set[str] = set()  # khung lấy từ lịch Shorts riêng của kênh: mục ở đó bắt buộc là Short
+    s_days = (sch.get("shorts") or {}).get("days") or []
+    if prefer in ("short", "mix") and s_days:
+        n = len(s_days) * weeks
+        short_slots = set([s for s in R.free_slots(tid, n + len(keep), kind="short")
+                           if s[:16] not in taken and s not in slots][:n])
+        slots = sorted([*slots, *short_slots])
     if not slots:
         raise SystemExit("Không có khung giờ đăng trống (xem lịch đăng ở tab Chủ đề chính)")
     start, end = datetime.fromisoformat(slots[0]).date(), datetime.fromisoformat(slots[-1]).date()
@@ -293,7 +300,8 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
     prompt = PROMPT.format(
         channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:900],
         today=f"{date.today():%d/%m/%Y}", weeks=weeks,
-        slots="\n".join(f"{k}. {R.slot_label(s)}" for k, s in enumerate(slots, 1)),
+        slots="\n".join(f"{k}. {R.slot_label(s)}" + (' (khung Shorts: format bắt buộc là "short")' if s in short_slots else "")
+                        for k, s in enumerate(slots, 1)),
         season=season_context(start, end, cat.get("lang", "vi")) + ("\nMùa vụ/sự kiện riêng của nhóm nội dung kênh: " + __import__("groups").seasons(cat) if __import__("groups").seasons(cat) else ""),
         existing=dedupe.titles_for_prompt(tid) or "(chưa có)",
         winners=winners(tid), lessons=insights_text(tid, 1500) or "(chưa có)",
@@ -318,6 +326,8 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
         except (TypeError, ValueError):
             minutes = 8.0
         pub = slots[k - 1]
+        if pub in short_slots:
+            fmt = "short"
         item = {"id": f"p{datetime.fromisoformat(pub):%m%d}-{len(items) + 1:02d}", "publish": pub,
                 "produce_by": (datetime.fromisoformat(pub) - timedelta(days=LEAD_DAYS)).date().isoformat(),
                 "topic": topic, "format": fmt, "minutes": minutes if fmt == "long" else None,
@@ -368,6 +378,87 @@ def add_item(tid: str, topic: str, fmt: str = "long", minutes: float | None = 8,
     link_series([i for i in plan["items"] if i["status"] != "skipped"])
     save(tid, plan)
     return item
+
+
+def insert_now(tid: str, item_id: str | None = None, topic: str = "", fmt: str = "short",
+               minutes: float | None = 8) -> tuple[dict, int]:
+    """"Làm ngay": đưa một mục (có sẵn hoặc chủ đề mới) lên khung đăng trống gần nhất. Mục chưa làm đang giữ khung đó bị
+    đẩy lùi sang khung kế tiếp (dây chuyền); mục đang làm/đã làm giữ nguyên. Trả (mục, số mục bị đẩy lùi)."""
+    import review_desk as R
+
+    plan = load(tid) or {"category": tid, "created": datetime.now().isoformat(timespec="seconds"), "weeks": 0,
+                         "approved": None, "series": [], "notes": "", "items": []}
+    if item_id:
+        item = next((i for i in plan["items"] if i["id"] == item_id and i["status"] in ("planned", "failed")), None)
+        if not item:
+            raise ValueError("Mục này không còn ở trạng thái chờ làm, bấm Tải lại")
+    else:
+        topic = re.sub(r"\s+", " ", topic or "").strip()[:200]
+        if not topic:
+            raise ValueError("Nhập chủ đề mới hoặc chọn một mục trong kế hoạch")
+        fmt = "short" if fmt.startswith("short") else "long"
+        now = datetime.now()
+        item = {"id": f"p{now:%m%d}-n{now:%H%M%S}", "topic": topic, "format": fmt,
+                "minutes": float(minutes or 8) if fmt == "long" else None, "series": "", "episode": None, "angle": "",
+                "reason": "chèn bằng Làm ngay", "next_hint": "", "slug": None, "added": "làm ngay"}
+
+    def free(kind: str) -> list[str]:
+        return R.free_slots(tid, 60, kind=kind)
+
+    others = [i for i in plan["items"] if i is not item]
+    used = {i["publish"][:16] for i in others if i["status"] not in ("planned", "skipped")}
+    slot = next((s for s in free(item["format"]) if s[:16] not in used), None)
+    if not slot:
+        raise ValueError("Không còn khung giờ đăng trống (xem lịch đăng ở tab Chủ đề chính)")
+
+    def put(i: dict, s: str) -> None:
+        i["publish"] = s
+        i["produce_by"] = (datetime.fromisoformat(s) - timedelta(days=LEAD_DAYS)).date().isoformat()
+
+    put(item, slot)
+    item["status"] = "planned"
+    used.add(slot[:16])
+    moved = 0
+    for i in sorted((x for x in others if x["status"] == "planned"), key=lambda x: x["publish"]):
+        if i["publish"][:16] in used:
+            nxt = next((s for s in free(i["format"]) if s > i["publish"] and s[:16] not in used), None)
+            if nxt:
+                put(i, nxt)
+                moved += 1
+        used.add(i["publish"][:16])
+    plan["items"] = sorted([*others, item], key=lambda x: x["publish"])
+    link_series([i for i in plan["items"] if i["status"] != "skipped"])
+    save(tid, plan)
+    return item, moved
+
+
+def restore(tid: str, ids: list[str]) -> tuple[int, int]:
+    """Bật lại mục đã bỏ. Khung cũ đã qua hoặc đã có mục khác thì chuyển sang khung trống kế tiếp. Trả (số bật lại,
+    số phải đổi ngày)."""
+    import review_desk as R
+
+    plan = load(tid)
+    items = plan.get("items", [])
+    back = sorted((i for i in items if i["id"] in (ids or []) and i["status"] == "skipped"), key=lambda x: x["publish"])
+    used = {i["publish"][:16] for i in items if i["status"] != "skipped"}
+    now = datetime.now().astimezone()
+    moved = 0
+    for i in back:
+        if i["publish"][:16] in used or datetime.fromisoformat(i["publish"]) - now < timedelta(hours=2):
+            slot = next((s for s in R.free_slots(tid, 60, kind=i["format"]) if s[:16] not in used), None)
+            if not slot:
+                continue  # hết khung trống: để nguyên trạng thái bỏ
+            i["publish"] = slot
+            i["produce_by"] = (datetime.fromisoformat(slot) - timedelta(days=LEAD_DAYS)).date().isoformat()
+            moved += 1
+        i["status"] = "planned"
+        used.add(i["publish"][:16])
+    done = sum(1 for i in back if i["status"] == "planned")
+    if done:
+        items.sort(key=lambda x: x["publish"])
+        link_series([i for i in items if i["status"] != "skipped"])
+        save(tid, plan)
+    return done, moved
 
 
 def link_series(items: list[dict]) -> None:
