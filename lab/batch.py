@@ -216,6 +216,10 @@ def _main() -> None:
                     help="ghi nhật ký vào jobs/batch-*.log và giữ khóa hàng đợi (dùng khi Task Scheduler chạy ngầm)")
     ap.add_argument("--item", help="chỉ làm đúng mục này trong lịch nội dung (nút Làm ngay; không cần duyệt kế hoạch)")
     a = ap.parse_args(argv)
+    if a.from_plan and a.category:  # số đặt ở tab Lịch nội dung thắng --max (lịch Windows bật từ trước ghi sẵn --max 2)
+        import ops
+
+        a.max = ops.night_max(a.category, a.max)
     if a.log_auto:
         lock = JOBS / ".batch.json"
         if lock.exists():

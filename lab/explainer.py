@@ -32,7 +32,7 @@ MAX_SCENES = int(os.environ.get("VIDAT_CODE3D_MAX", "0")) or 10_000  # số cả
 WORKERS = max(1, int(os.environ.get("VIDAT_CODE3D_WORKERS", "3")))  # số cảnh dựng cùng lúc (CPU)
 KINDS = ("diagram", "chart", "timeline", "draw", "3d")
 MAX_3D_RATIO = 0.15  # cảnh 3D chậm và dễ lỗi: tối đa ~15% số cảnh
-MIN_SEC, MAX_SEC = 2.0, 25.0
+MIN_SEC, MAX_SEC = 2.0, 45.0  # video dài có cảnh đến gần 40 giây
 BG = "#0B0F17"
 LAYOUT = 2  # đổi bố cục thì tăng: cảnh đã dựng kiểu cũ trong job/code3d được dựng lại
 # cảnh code chỉ vẽ một dải giữa khung video (tiêu đề ở trên, phụ đề ở dưới): (rộng, cao dải, cao video, mép trên dải).

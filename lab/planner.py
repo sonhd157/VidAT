@@ -216,6 +216,8 @@ TỪ KHÓA NGƯỜI XEM ĐANG TÌM (gợi ý tìm kiếm YouTube lấy hôm nay;
 
 
 PROMPT = """Bạn là biên tập viên nội dung kênh YouTube "{channel}". Định hướng kênh: {desc}
+KHÁN GIẢ (chủ kênh đặt, ưu tiên hơn mọi nguồn bên dưới): {audience}. Nếu ý tưởng, từ khóa, báo cáo ngách hay video cũ ghi
+độ tuổi hoặc đối tượng khác (vd "sau tuổi 60" trong khi kênh nhắm từ 50), viết lại chủ đề theo khán giả này.
 Hôm nay {today}. Hãy lập KẾ HOẠCH NỘI DUNG {weeks} tuần, mỗi khung giờ đăng dưới đây đúng MỘT video:
 {slots}
 
@@ -299,6 +301,7 @@ def make(tid: str, weeks: int = 4, log=print, launch: bool = False, prefer: str 
     launch_txt = LAUNCH.format(demand=demand(cat)) if launch else ""
     prompt = PROMPT.format(
         channel=cat.get("channel") or cat["name"], desc=(cat.get("desc") or cat["name"])[:900],
+        audience=(cat.get("audience") or "theo định hướng kênh").strip()[:200],
         today=f"{date.today():%d/%m/%Y}", weeks=weeks,
         slots="\n".join(f"{k}. {R.slot_label(s)}" + (' (khung Shorts: format bắt buộc là "short")' if s in short_slots else "")
                         for k, s in enumerate(slots, 1)),
@@ -459,6 +462,41 @@ def restore(tid: str, ids: list[str]) -> tuple[int, int]:
         link_series([i for i in items if i["status"] != "skipped"])
         save(tid, plan)
     return done, moved
+
+
+def tidy(tid: str, apply: bool = False, now: datetime | None = None) -> tuple[int, list[tuple[dict, str]]]:
+    """Dọn lịch: xóa hẳn mục đã bỏ và dồn các mục chưa làm lên khung đăng trống sớm nhất, giữ nguyên thứ tự. Mục đang
+    làm/đã làm giữ ngày. Khung mới cách ít nhất LEAD_DAYS ngày để còn kịp sản xuất (mục vốn đã gần hơn thì giữ ngày).
+    apply=False chỉ xem trước. Trả (số mục xóa, [(mục, ngày đăng cũ)] của các mục đổi ngày)."""
+    import review_desk as R
+
+    plan = load(tid)
+    items = plan.get("items", [])
+    off = [i for i in items if i.get("status") == "skipped"]
+    keep = [i for i in items if i.get("status") != "skipped"]
+    move = sorted((i for i in keep if i.get("status") in ("planned", "failed")), key=lambda x: x["publish"])
+    used = {i["publish"][:16] for i in keep if i not in move}
+    now = now or datetime.now().astimezone()
+    free = {k: R.free_slots(tid, 120, now=now + timedelta(days=LEAD_DAYS), kind=k) for k in {i["format"] for i in move}}
+    moved: list[tuple[dict, str]] = []
+    for i in move:
+        old = i["publish"]
+        slot = next((s for s in free[i["format"]] if s[:16] not in used), None)
+        near = datetime.fromisoformat(old) - now >= timedelta(hours=2) and old[:16] not in used
+        if slot is None or (near and old < slot):
+            slot = old
+        used.add(slot[:16])
+        if slot != old:
+            i["publish"] = slot
+            i["produce_by"] = (datetime.fromisoformat(slot) - timedelta(days=LEAD_DAYS)).date().isoformat()
+            moved.append((i, old))
+    if apply and (off or moved):
+        f = plan_file(tid)
+        f.with_name("plan.truoc-don.json").write_bytes(f.read_bytes())  # lỡ tay thì còn bản trước khi dọn
+        plan["items"] = sorted(keep, key=lambda x: x["publish"])
+        link_series(plan["items"])
+        save(tid, plan)
+    return len(off), moved
 
 
 def link_series(items: list[dict]) -> None:

@@ -368,6 +368,9 @@ def group_words(words: list[str], max_words: int, max_chars: int = 24) -> list[l
             cur, chars = [], 0
         cur.append(k)
         chars += len(w) + 1
+        # phụ đề rời (dòng dài): dấu phẩy chỉ ngắt khi dòng đã hơn nửa, hết câu thì luôn ngắt
+        if max_words >= 14 and chars < max_chars * 0.55 and not re.search(r"[.!?…][\"'”’)]*$", w):
+            continue
         if PUNCT.search(w) and (len(cur) >= 2 or max_words <= 2):
             groups.append(cur)
             cur, chars = [], 0
@@ -390,7 +393,8 @@ def srt_time(t: float) -> str:
     return f"{int(t // 3600):02d}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{int(round(t % 1 * 1000)) % 1000:03d}"
 
 
-def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, art_for, log) -> str:
+def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, art_for, log, clean: bool = False) -> str:
+    """clean=True (3D cắt lớp): hình toàn khung, không in tiêu đề, thẻ chương, phụ đề vào hình; phụ đề chỉ ra subtitles.srt."""
     import styles as ST
     style = getattr(args, "style", None) or "karaoke"
     if style not in STYLES:
@@ -399,9 +403,13 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
     W, H = (1920, 1080) if long else (1080, 1920)
     max_words = 9 if long and style != "bold" else STYLES[style][0]
     max_chars = 42 if long else 24
+    if clean:  # phụ đề rời: cụm dài hơn, đỡ nháy
+        max_words, max_chars = 14, 80
     trans_list = TRANSITIONS_LONG if long else TRANSITIONS
     zoom = 1.07 if long else 1.12
     trans_mode = getattr(args, "transition", None) or "mix"
+    if clean and trans_mode == "mix":
+        trans_mode = "fade"  # cùng một mô hình: mờ chồng cho liền mạch
     cues: list[tuple[float, float, str]] = []
     chap_no = 0
     scenes, tms = script["scenes"], timing["scenes"]
@@ -490,7 +498,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
 
         # thẻ chương (video dài): "PHẦN n" + tên chương, trượt vào rồi lui
         chap = (sc.get("chapter") or "").strip()
-        if long and chap and i > 0:
+        if long and chap and i > 0 and not clean:
             chap_no += 1
             cd = round(min(3.6, max(1.6, (nxt if not last else total) - s - 0.3)), 3)
             html.append(f'<div id="ch{i}" class="chap clip"{" style=\"top:20px\"" if kind in ("card", "code") else ""} data-start="{s + 0.15:.3f}" data-duration="{cd}" data-track-index="12">'
@@ -502,7 +510,7 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             js.append(f"tl.to('#ch{i}', {{xPercent:-115, opacity:0, duration:0.45, ease:'power2.in'}}, {s + 0.15 + cd - 0.5:.3f});")
 
         # tiêu đề cảnh (chữ lớn phía trên); thẻ đồ họa đã có tiêu đề riêng
-        big = "" if kind == "card" or (kind == "code" and long and chap and i > 0) else (sc.get("big") or "").strip()
+        big = "" if clean or kind == "card" or (kind == "code" and long and chap and i > 0) else (sc.get("big") or "").strip()
         incode = " incode" if kind == "code" else ""  # tiêu đề/phụ đề nằm ngoài dải hình của cảnh code
         if big:
             kd = round((nxt if not last else total) - s, 3)
@@ -529,6 +537,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
                 spans.append(f'<span class="{cls}" id="{gid}w{k}">{esc(words[k])}</span>')
             gd = round(max(0.2, g1 - g0), 3)
             cues.append((g0 + 0.06, g0 + gd, " ".join(words[k] for k in idx)))
+            if clean:
+                continue
             html.append(f'<div id="{gid}" class="cap clip{incode}" data-start="{g0:.3f}" data-duration="{gd}" data-track-index="3">'
                         f'<div class="capin">{" ".join(spans)}</div></div>')
             side = -1 if g % 2 == 0 else 1
@@ -566,6 +576,8 @@ def build(job: Path, proj: Path, script: dict, timing: dict, args, brand: dict, 
             f'<div id="topshade" class="clip" data-start="0" data-duration="{total}" data-track-index="5"></div>',
             f'<div id="botshade" class="clip" data-start="0" data-duration="{total}" data-track-index="5"></div>',
             ]
+    if clean:
+        body = body[:2]  # không có chữ nên không cần dải tối trên, dưới
     if not long:  # thanh tiến độ chỉ hợp với Shorts
         body.append(f'<div id="progress" class="clip" data-start="0" data-duration="{total}" data-track-index="11"></div>')
         js.append(f"tl.fromTo('#progress', {{scaleX:0}}, {{scaleX:1, duration:{total}, ease:'none'}}, 0);")

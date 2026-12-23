@@ -37,7 +37,7 @@ def log(msg: str) -> None:
 def slugify(text: str) -> str:
     import unicodedata
 
-    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    t = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:50] or "site"
 
 

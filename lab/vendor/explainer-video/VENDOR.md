@@ -17,3 +17,6 @@ Sửa của VidAT (22/12/2026): thêm khung `band-9:16` (1080x740) và `band-16:
 `render-video.mjs`, `readcheck.mjs`, `probe.mjs` (nhận khung ở tham số thứ hai) để cảnh không đè lên tiêu đề/phụ đề.
 
 Sửa của VidAT (22/12/2026): `sketch-fx.js` — `drawChalkStroke`/`drawMarkerStroke` nhận điểm dạng `{x, y}` ngoài `[x, y]`; cài thêm `three` (npm) cho cảnh 3D.
+
+Của riêng VidAT (23/12/2026), không có trong repo gốc: `core/runtime/cutaway.js` (bộ dựng công trình 3D cắt lớp, mặt cắt tô kín bằng stencil) và
+`core/render/cutsheet.mjs` (chụp nhiều khung trong một lần mở trình duyệt). Dùng qua `lab/cutaway.py`.

@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 from storage import JOBS  # noqa: E402
 sys.path.insert(0, str(ROOT))
+import cutaway  # noqa: E402
 import topics as T  # noqa: E402
 import progress  # noqa: E402
 SKELETON = ROOT / "skeleton"
@@ -47,9 +48,12 @@ def log(msg: str) -> None:
 
 
 def slugify(text: str) -> str:
-    s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    # "đ" không tách được bằng NFKD nên phải đổi tay, nếu không sẽ mất chữ ("vận động" -> "van-ong")
+    s = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D")).encode("ascii", "ignore").decode()
     s = re.sub(r"[^a-zA-Z0-9]+", "-", s).strip("-").lower()
-    return (s[:40] or "video") + "-" + time.strftime("%m%d")
+    if len(s) > 40:  # cắt ở ranh giới từ, không cắt ngang chữ
+        s = s[:41].rsplit("-", 1)[0][:40]
+    return (s or "video") + "-" + time.strftime("%m%d")
 
 
 def run(cmd: list[str], cwd: Path | None = None, timeout: int = 900,
@@ -245,6 +249,8 @@ def stage_script(job: Path, args) -> None:
             prompt += avoid
             log("  áp dụng quy tắc tránh lặp khuôn (tab Kiếm tiền, kiểm tra rập khuôn)")
         prompt += plan_prompt(plan_info(job), args.lang)
+        if cutaway.active(args):  # 3D cắt lớp: tìm số liệu đo đạc TRƯỚC, kịch bản chỉ nói điều có nguồn
+            prompt += cutaway.script_block(cutaway.research(job, args.topic, plan_info(job).get("angle", ""), log))
         log("Gọi Claude Code (subscription) viết kịch bản...")
         last = ""
         for attempt in range(1, 3):
@@ -272,6 +278,8 @@ def stage_script(job: Path, args) -> None:
         data["style"] = __import__("styles").image_style(cat["cast"], getattr(args, "code_style", None))
     if not args.script and not getattr(args, "no_hook", False):
         improve_hook(data, cat)
+    if cutaway.active(args):
+        cutaway.finish_script(data, cutaway.research(job, args.topic or data.get("title", ""), log=log), args.lang)
     import dedupe
 
     dedupe.check_script(job, data, (cat or {}).get("id"), log)
@@ -375,6 +383,8 @@ def stage_review(job: Path, args) -> None:
     prompt += __import__("groups").block(cat, "review", script.get("lang", "vi"))
     prompt += ("\n\nĐỘ DÀI: cảnh nào sửa thì giữ số từ gần như cũ (±15%); muốn thêm ý an toàn thì bỏ bớt chữ thừa trong cảnh "
                "đó, không làm video dài ra.")
+    if cutaway.active(args) and (dossier := cutaway.load(job)):
+        prompt += cutaway.script_block(dossier) + "\nĐối chiếu kịch bản với hồ sơ này; nó đáng tin hơn trí nhớ của bạn."
     rn = script.get("reviewer_note")
     if rn:  # vòng sửa theo ghi chú người duyệt: không viết lại cả bài
         prompt += (f"\n\nLƯU Ý: người duyệt vừa yêu cầu \"{rn['note']}\" và các cảnh {rn['scenes']} đã được sửa theo đó. "
@@ -833,6 +843,10 @@ def hybrid_middle(args, script: dict) -> set[int]:
 
 
 def stage_media(job: Path, args) -> None:
+    if cutaway.active(args):
+        log("Phong cách 3D cắt lớp: hình dựng từ mô hình ở bước Dựng, không dùng Flow")
+        _flow_issue(job, None)
+        return
     script = json.loads((job / "script.json").read_text(encoding="utf-8"))
     import styles as ST
     base = script.get("style_base") or script.get("style", "")
@@ -1113,8 +1127,11 @@ def stage_compose(job: Path, args) -> None:
                          if (q := proj / "assets" / "img" / f"scene-{i + 1}{e}").exists()), None)
         return flow_file, img_file
 
-    middle = hybrid_middle(args, script)
-    if not getattr(args, "no_code3d", False) and not getattr(args, "no_motion", False):
+    cut3d = cutaway.active(args)
+    middle = set(range(len(script["scenes"]))) if cut3d else hybrid_middle(args, script)
+    if cut3d:
+        cutaway.make_scenes(job, proj, script, timing, C.XFADE, log=log, progress=lambda f, d: progress.step(job, f, d))
+    elif not getattr(args, "no_code3d", False) and not getattr(args, "no_motion", False):
         # cảnh thiếu hình mà sơ đồ/biểu đồ hoạt họa vẽ bằng code (explainer.py) rõ hơn thẻ chữ; lỗi thì để motion.py lo
         try:
             import explainer
@@ -1171,7 +1188,7 @@ def stage_compose(job: Path, args) -> None:
             return "card", "", ""
         return "svg", "", sanitize_svg(sc["svg"]) if sc.get("svg") else default_art(i)
 
-    index = C.build(job, proj, script, timing, args, brand, art_for, log)
+    index = C.build(job, proj, script, timing, args, brand, art_for, log, clean=cut3d)
     (proj / "index.html").write_text(index, encoding="utf-8")
     if flow_list:
         (job / "flow-prompts.md").write_text(
@@ -1465,7 +1482,9 @@ def chapters(script: dict, timing: dict) -> list[str]:
             t = 0 if not marks else int(tm["start"])
             if marks and t - marks[-1][0] < 10:
                 continue
-            marks.append((t, sc["chapter"]))
+            # lời nhắc ghi mẫu tên chương tiếng Việt, đôi khi Claude chép nguyên vào video tiếng Anh
+            name = {"Mở đầu": "Intro", "Tóm tắt": "Recap"}.get(sc["chapter"], sc["chapter"]) if script.get("lang") == "en" else sc["chapter"]
+            marks.append((t, name))
     if len(marks) < 3:
         return []
     return [f"{t // 60:02d}:{t % 60:02d} {name}" for t, name in marks]

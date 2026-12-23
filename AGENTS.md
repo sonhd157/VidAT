@@ -39,7 +39,7 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Commit xong không tự push nếu người dùng không yêu cầu.
 
 ## Trạng thái hiện tại (20/12/2026)
-Đã đẩy GitHub: `fb3efe5`. Commit trên máy chưa push: xem `git log origin/main..`.
+Commit trên máy chưa push: xem `git log origin/main..`.
 
 ### Kế hoạch A → B → C (người dùng duyệt 20/12/2026): ĐÃ XONG
 - A. Nhóm nội dung (`content_groups.json`, `groups.py`) + hồ sơ kênh; bỏ mặc định sức khỏe ở mọi bước.
@@ -89,6 +89,9 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Ghép Flow + code (22/12/2026): `--hybrid` / topic `hybrid` / ô cùng tên: `pipeline.hybrid_middle` bỏ Flow cho cảnh giữa,
   `explainer.make_scenes(force=, paper=True)` vẽ (kể cả cảnh thẻ), đặt trên nền giấy tối, bo góc. Đã thử 1 Shorts; 16:9 chưa thử.
 - Tuyệt đối không mang theo quảng cáo/liên kết giới thiệu hay tên kênh/thương hiệu của repo gốc vào mã, lời nhắc, video, mô tả.
+- 3D công trình cắt lớp (23/12/2026): phong cách `cutaway3d`, `lab/cutaway.py` + `vendor/.../runtime/cutaway.js`, cho kênh `behind-the-masonry`: hồ sơ đo đạc
+  (`dossier.json`) trước kịch bản, MỘT mô hình chung cho cả video, cú máy JSON, toàn khung, không in chữ/phụ đề (`compose.build(clean=True)`). Hỏng thì dừng, không rơi về motion.
+  Đã dựng trọn 1 video 16:9 (Cape Hatteras, 3:51); Shorts 9:16 và lịch chạy đêm chưa thử. loc.gov chặn truy cập tự động (không lách), hồ sơ dùng trang NPS và trang công khai khác.
 - Bố cục (22/12/2026): cảnh code chỉ vẽ dải giữa khung (`explainer.BANDS`, khung `band-*` trong vendor), tiêu đề/phụ đề đặt ngoài
   dải (`.incode` trong `compose.py`), nhãn AI ở góc trên-phải. Đã dựng thử 1 Shorts; video dài 16:9 chưa thử. Cũng chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
   (file nằm cố định trong `lab/`, không theo `VIDAT_DATA`): sao lưu trước.

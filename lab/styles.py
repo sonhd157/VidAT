@@ -68,6 +68,9 @@ STYLES: dict[str, dict] = {
                     "Thế giới low-poly: núi, cây, nhà, đảo từ hình ít mặt (flatShading: true, IcosahedronGeometry/ConeGeometry/BoxGeometry), "
                     "màu đất tự nhiên, camera lia chậm quanh cảnh.",
                     fallback="Cảnh đa giác phẳng (low-poly) vẽ Canvas 2D, màu đất tự nhiên."),
+    "cutaway3d": _s("3D công trình cắt lớp", "3D", "kiến trúc, lịch sử công trình, lâu đài, hải đăng, hầm, kỹ thuật",
+                    "Mô hình công trình thật theo số liệu đo đạc, dùng chung cho cả video, cắt lớp để thấy bên trong (cutaway.py lo toàn bộ, "
+                    "không qua lời nhắc vẽ từng cảnh).", fallback="Hình cắt công trình vẽ Canvas 2D, mặt cắt tô đỏ gạch."),
     "holo3d": _s("3D hologram", "3D", "khoa học, công nghệ, y học, vũ trụ",
                  "Hologram: khung dây (wireframe) và hạt sáng màu cyan/tím (MeshBasicMaterial trong suốt, emissive), vòng quỹ đạo quay, "
                  "vật thể trung tâm xoay chậm, đường quét sáng.",
@@ -126,7 +129,7 @@ def ids() -> list[str]:
 
 def choices2() -> list[tuple[str, str]]:
     """Lựa chọn cho phong cách phụ."""
-    return [("Không dùng (cả video một phong cách)", NONE)] + choices()[1:]
+    return [("Không dùng (cả video một phong cách)", NONE)] + [c for c in choices()[1:] if c[1] != "cutaway3d"]  # cắt lớp dùng cho cả video
 
 
 def choices() -> list[tuple[str, str]]:

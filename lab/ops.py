@@ -44,6 +44,20 @@ def save_cfg(cfg: dict) -> None:
     CFG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def night_max(cat: str, default: int = 2) -> int:
+    """Số video tối đa mỗi lần chạy hàng đợi theo lịch của kênh (ops.json night_max, đặt ở tab Lịch nội dung)."""
+    try:
+        return max(1, min(10, int(load_cfg().get("night_max", {}).get(cat, default))))
+    except (ValueError, TypeError, OSError):
+        return default
+
+
+def set_night_max(cat: str, n: int) -> None:
+    cfg = load_cfg()
+    cfg.setdefault("night_max", {})[cat] = max(1, min(10, int(n)))
+    save_cfg(cfg)
+
+
 def suggest_topic() -> str:
     """Tên kênh ntfy khó đoán (ai biết tên này đều đọc được thông báo)."""
     return "vidat-" + secrets.token_hex(8)

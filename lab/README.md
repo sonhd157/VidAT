@@ -35,6 +35,12 @@ App chạy ngầm (không có cửa sổ đen), tự khởi động lại nếu 
 
 Mỗi lúc chỉ chạy một video; bấm thêm sẽ xếp hàng.
 
+## Dọn lịch nội dung
+
+Tab **Lịch nội dung** → **Dọn lịch** → **Xem trước** rồi **Dọn lịch theo bảng trên**: xóa hẳn mục đã bỏ, dời video chưa làm
+lên khung đăng trống sớm nhất (cách hôm nay ít nhất 2 ngày), giữ thứ tự; video đang làm/đã làm giữ ngày. Bản lịch trước
+khi dọn ở `topics/<id>/plan.truoc-don.json`.
+
 ## Ảnh Flow và đồ họa đè lên ảnh
 
 - Chọn **Phong cách hình** 2D thì ảnh Flow cũng được tạo theo phong cách đó, vẫn giữ nhân vật của kênh.
@@ -288,6 +294,24 @@ hình, tối đa nửa video); phong cách chính vẫn là phần lớn video.
 
 Ảnh mẫu: `docs/code-styles.jpg`, dựng lại bằng `explainer.py --gallery [id ...]` (mỗi mẫu một lượt Claude).
 
+## 3D công trình cắt lớp (`cutaway.py`, phong cách `cutaway3d`)
+
+Cho kênh kể chuyện công trình (lâu đài, hải đăng, pháo đài, hầm). Bật ô **Cảnh code** và chọn **Phong cách hình → 3D công trình cắt lớp**.
+Khác các phong cách còn lại, cả video dùng **một mô hình 3D** theo mét, nên công trình giống nhau ở mọi cảnh.
+
+1. **Hồ sơ đo đạc** (`dossier.json`, làm trước kịch bản): Claude tìm bản đo vẽ công khai (HABS/HAER/HALS, National Park Service, Viollet-le-Duc...),
+   ghi từng bộ phận kèm kích thước, link và độ chắc chắn `measured` / `published` / `estimated`. Link chết thì hạ xuống `estimated`. Kịch bản và nhãn
+   không được nêu số `estimated` như sự thật. Đề tài không phải công trình cụ thể thì dừng và báo.
+2. **Mô hình** (`code3d/model.js`): Claude viết bằng bộ dựng của VidAT, chụp 6 góc (`code3d/model-check.jpg`), tự xem và sửa tối đa 2 vòng.
+3. **Cú máy** (`code3d/shots.json`): góc máy, lát cắt, phần tô sáng, tách lớp, mũi tên đường đi, nhãn. Chụp thử (`code3d/shots-*.jpg`), xem và sửa, cảnh đã sửa được xem lại thêm một lượt.
+4. **Dựng** từng cảnh toàn khung. Cảnh không đổi thì dùng lại. Mô hình hay cú máy hỏng thì video dừng và báo lỗi, không tự thay bằng đồ họa khác.
+
+- **Chữ trên hình:** chỉ nhãn 1-3 từ ở khoảng một phần ba số cảnh. Không in tiêu đề, thẻ chương hay phụ đề; phụ đề nằm ở `subtitles.srt` (đăng kèm YouTube),
+  nên thêm được ngôn ngữ khác. Nhãn AI và logo kênh vẫn giữ.
+- **Thumbnail:** ba ảnh nền chụp từ chính mô hình. Mô tả video tự ghi tên bản đo vẽ và câu "phần không có số liệu là ước lượng".
+- Sửa tay được: sửa `model.js` hoặc `shots.json` rồi chạy lại từ bước **Dựng**. Muốn làm lại từ đầu thì xóa file tương ứng.
+- Không dùng Flow, phong cách phụ hay chế độ ghép. Mỗi video tốn khoảng 5-10 lượt Claude (model đổi ở tab Cài đặt, các dòng "Cắt lớp").
+
 ## Lịch nội dung theo series và mùa vụ (`planner.py`)
 
 Tab **Lịch nội dung**: Claude lập kế hoạch vài tuần cho kênh đang chọn, mỗi khung giờ đăng một video:
@@ -295,7 +319,7 @@ Tab **Lịch nội dung**: Claude lập kế hoạch vài tuần cho kênh đang
 số liệu kênh), câu hỏi người xem (tab Bình luận), ý tưởng ngách. Mục gần giống video đã có được đánh dấu ⚠.
 
 1. Bấm **Lập kế hoạch**, đọc, tích các mục muốn bỏ, bấm **Duyệt kế hoạch** (một lần cho cả tháng).
-2. Hàng đợi lấy các mục sắp đến ngày đăng (sản xuất trước 2-4 ngày), tối đa 2 video mỗi lần:
+2. Hàng đợi lấy các mục sắp đến ngày đăng (sản xuất trước 2-4 ngày), tối đa 2 video mỗi lần (đổi theo từng kênh ở ô **Số video tối đa mỗi lần chạy**, lưu `ops.json`):
    bấm **Sản xuất ngay các video đến hạn**, hoặc bật **Chạy tự động mỗi đêm** (Windows Task Scheduler; cần máy bật và
    bạn đang đăng nhập Windows; tắt bằng nút Tắt).
 3. Sáng ra duyệt ở tab Duyệt như thường; khung giờ đăng lấy sẵn theo kế hoạch.

@@ -27,7 +27,7 @@ import review_desk as R  # noqa: E402
 import ops  # noqa: E402
 import progress  # noqa: E402
 import llm  # noqa: E402
-from storage import JOBS  # noqa: E402
+from storage import JOBS, LIBRARY  # noqa: E402
 PY = ROOT / "venv" / "Scripts" / "python.exe"
 BRAND_FILE = ROOT / "brand.json"
 BRAND_DIR = ROOT / "brand"
@@ -84,18 +84,33 @@ def topic_choices() -> list[tuple[str, str]]:
     return [(T.label(t), t["id"]) for t in T.load()]
 
 
+def job_title(d: Path) -> str:
+    """Tên có dấu để hiện trong danh sách: tiêu đề đăng, không có thì tên trong kịch bản, cuối cùng là tên thư mục."""
+    for name in ("meta.json", "script.json"):
+        try:
+            t = str(json.loads((d / name).read_text(encoding="utf-8")).get("title") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            continue
+        if t:
+            return t[:100]
+    return d.name
+
+
 def list_jobs(cat: str | None = None, only_cat: bool = True) -> list[tuple[str, str]]:
     if not JOBS.exists():
         return []
     jobs = [d for d in JOBS.iterdir() if d.is_dir() and (d / "script.json").exists()]
     out = []
+    titles = {d: job_title(d) for d in jobs}
+    seen = list(titles.values())
     for d in sorted(jobs, key=lambda d: d.stat().st_mtime, reverse=True):
         c = T.job_category(d)
         if only_cat and c != cat:
             continue
         t = T.get(c)
         wait = "  ⏸ chờ hình" if R.state(d) == "chờ hình" else ""
-        out.append((d.name + (f"   [{t['name']}]" if t else "   [chưa gắn chủ đề]") + wait, d.name))
+        name = titles[d] + (f"  ({d.name})" if seen.count(titles[d]) > 1 else "")  # bản chép trùng tên: kèm thư mục
+        out.append((name + (f"   [{t['name']}]" if t else "   [chưa gắn chủ đề]") + wait, d.name))
     return out
 
 
@@ -1187,13 +1202,14 @@ def plan_run_now(cat):
     if batch_running():
         return "⛔ Đang có một hàng đợi chạy."
     due = planner.due(cat)
+    n = ops.night_max(cat)
     if not due:
         return "Không có video nào đến hạn sản xuất (các mục đăng trong khoảng 6 ngày tới)."
     flags = NOWIN | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen([str(PY), "-u", "batch.py", "--from-plan", "--category", cat, "--max", "2", "--log-auto"], cwd=ROOT,
+    subprocess.Popen([str(PY), "-u", "batch.py", "--from-plan", "--category", cat, "--log-auto"], cwd=ROOT,
                      env=ENV, creationflags=flags, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL)
-    return (f"✅ Bắt đầu sản xuất {min(2, len(due))} video đến hạn: " + "; ".join(i["topic"][:50] for i in due[:2])
+    return (f"✅ Bắt đầu sản xuất {min(n, len(due))} video đến hạn: " + "; ".join(i["topic"][:50] for i in due[:n])
             + ". Xem tiến độ ở tab Phân tích, mục Hàng đợi.")
 
 
@@ -1209,6 +1225,28 @@ def plan_pick(cat):
            for i in plan.get("items", []) if i["status"] == "skipped"]
     return (gr.update(choices=ch, value=None), gr.update(choices=off, value=[c[1] for c in off]),
             gr.update(visible=bool(off)))
+
+
+def plan_tidy(cat, apply=False):
+    """Xem trước / thực hiện dọn lịch -> (thông báo, hiện nút xác nhận)."""
+    import planner
+
+    hide = gr.update(visible=False)
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước.", hide
+    if apply and batch_running():
+        return "⛔ Đang có một hàng đợi chạy. Đợi nó xong rồi dọn.", hide
+    n_off, moved = planner.tidy(cat, apply=apply)
+    if not n_off and not moved:
+        return "Lịch đã gọn: không có mục bỏ và không mục nào cần dời.", hide
+    rows = "".join(f"\n| {R.slot_label(old)} | **{R.slot_label(i['publish'])}** | {i['topic'][:90].replace('|', '/')} |"
+                   for i, old in moved)
+    table = ("\n\n| Ngày cũ | Ngày mới | Video |\n|---|---|---|" + rows) if moved else ""
+    if apply:
+        return (f"✅ Đã xóa {n_off} mục bỏ, dời {len(moved)} video. Bản lịch trước khi dọn lưu ở "
+                f"`lab/topics/{cat}/plan.truoc-don.json`." + table), hide
+    return (f"**Xem trước:** sẽ xóa {n_off} mục bỏ (không bật lại được) và dời {len(moved)} video. Xem kỹ các video gắn với "
+            "ngày cụ thể (lễ, \"ngày này năm xưa\")." + table), gr.update(visible=True)
 
 
 def plan_restore(cat, ids):
@@ -1268,13 +1306,24 @@ def plan_task_on(cat, at):
         return "⛔ Giờ dạng HH:MM, ví dụ 23:00."
     pyw = ROOT / "venv" / "Scripts" / "pythonw.exe"
     q = (lambda x: f'"{x}"' if " " in str(x) else str(x))  # đường dẫn không có dấu cách thì khỏi ngoặc kép
-    tr = f'{q(pyw)} {q(ROOT / "batch.py")} --from-plan --category {cat} --max 2 --log-auto'
+    tr = f'{q(pyw)} {q(ROOT / "batch.py")} --from-plan --category {cat} --log-auto'
     r = subprocess.run(["schtasks", "/Create", "/TN", task_name(cat), "/TR", tr, "/SC", "DAILY", "/ST", at, "/F"],
                        capture_output=True, text=True, creationflags=NOWIN, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return f"⛔ Không tạo được lịch Windows: {(r.stderr or r.stdout).strip()[:200]}"
-    return (f"✅ Đã bật: mỗi ngày {at} Windows Task Scheduler chạy hàng đợi từ lịch nội dung (tối đa 2 video/đêm, chỉ khi bạn "
+    return (f"✅ Đã bật: mỗi ngày {at} Windows Task Scheduler chạy hàng đợi từ lịch nội dung (tối đa {ops.night_max(cat)} video/đêm, chỉ khi bạn "
             "đang đăng nhập Windows và máy không tắt). " + plan_task_status(cat))
+
+
+def plan_max_load(cat):
+    return gr.update(value=ops.night_max(cat)), ""
+
+
+def plan_max_save(cat, n):
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    ops.set_night_max(cat, n)
+    return f"✅ Đã lưu: tối đa {int(n)} video mỗi lần chạy cho kênh này. Hàng đợi đang chạy không đổi."
 
 
 def plan_task_off(cat):
@@ -1586,6 +1635,11 @@ def media_sw_save(tid, flow_on, code_on, code_style="auto", code_style2="none", 
         return "Chọn chủ đề trước."
     T.update_fields(tid, flow=bool(flow_on), code3d=bool(code_on), code_style=code_style or "auto",
                     code_style2=code_style2 or "none", hybrid=bool(hybrid))
+    if code_style == "cutaway3d":
+        if not code_on:
+            return "⚠ Đã lưu, nhưng phong cách **3D công trình cắt lớp** chỉ chạy khi bật ô **Cảnh code**."
+        return ("✅ Đã lưu cho kênh này. Video **tạo mới**: Claude tìm bản đo vẽ của công trình, dựng một mô hình 3D dùng cho cả video rồi cắt lớp. "
+                "Phong cách này không dùng Flow, phong cách phụ hay chế độ ghép, và không in phụ đề vào hình. Video đã có giữ nguyên.")
     return ("✅ Đã lưu cho kênh này. Video **tạo mới** sẽ kế thừa: "
             + ("dùng Flow" if flow_on else "không gọi Flow") + ", "
             + (f"có cảnh code (Claude vẽ), phong cách: {(ST.get(code_style) or {}).get('name', 'tự chọn')}"
@@ -2146,6 +2200,13 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             with gr.Column(visible=False) as p_back_box:
                 p_back = gr.CheckboxGroup(choices=[], label="Mục đã bỏ (đang tích sẵn tất cả)")
                 p_back_go = gr.Button("Bật lại các mục đã tích")
+            with gr.Accordion("Dọn lịch: xóa mục đã bỏ, dồn video lên khung trống", open=False):
+                gr.Markdown("Xóa hẳn các mục **bỏ** và dời video chưa làm lên khung đăng sớm nhất còn trống, giữ nguyên thứ tự. "
+                            "Video đang làm, đã làm hoặc đã tải lên giữ nguyên ngày. Khung mới cách hôm nay ít nhất 2 ngày để "
+                            "còn kịp sản xuất.")
+                p_tidy = gr.Button("Xem trước")
+                p_tidy_msg = gr.Markdown()
+                p_tidy_ok = gr.Button("Dọn lịch theo bảng trên", variant="stop", visible=False)
             with gr.Accordion("Làm ngay (ưu tiên chèn lịch)", open=True):
                 gr.Markdown("Chọn một mục trong kế hoạch **hoặc** gõ chủ đề mới rồi bấm **Làm ngay**: video được đưa lên khung "
                             "đăng trống gần nhất (mục chưa làm đang giữ khung đó bị đẩy lùi) và sản xuất luôn, không cần duyệt cả "
@@ -2158,8 +2219,12 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 p_go = gr.Button("Làm ngay", variant="primary")
                 p_go_msg = gr.Markdown()
                 p_fmt.change(lambda f: gr.update(visible=FMT_CHOICES.get(f) == "long"), p_fmt, p_min)
+            p_max = gr.Slider(1, 10, value=2, step=1, label="Số video tối đa mỗi lần chạy hàng đợi (riêng từng kênh)",
+                              info="Áp dụng cho nút Sản xuất ngay và chạy mỗi đêm. Ước tính: Short ~10 phút, video dài ~1 giờ. "
+                                   "Chỉ lấy video đăng trong 6 ngày tới; video đang chờ hình cũng tính vào số này.")
+            p_max_msg = gr.Markdown()
             with gr.Accordion("Chạy tự động mỗi đêm (Windows Task Scheduler)", open=False):
-                gr.Markdown("Mỗi đêm Windows tự chạy hàng đợi: lấy tối đa 2 video đến hạn trong kế hoạch đã duyệt. Trước khi chạy "
+                gr.Markdown("Mỗi đêm Windows tự chạy hàng đợi: lấy các video đến hạn trong kế hoạch đã duyệt (số tối đa đặt ở trên). Trước khi chạy "
                             "tool tự kiểm tra Docker/Claude/ổ trống/Flow; lỗi thì báo về điện thoại (tab Cài đặt). Cần máy bật và "
                             "bạn đang đăng nhập Windows.")
                 with gr.Row():
@@ -2177,6 +2242,13 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 plan_pick, cat_sel, [p_item, p_back, p_back_box])
             p_go.click(plan_now, [cat_sel, p_item, p_topic, p_fmt, p_min], [p_go_msg, p_topic]).then(
                 plan_view, cat_sel, [p_view, p_drop]).then(plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            p_tidy.click(plan_tidy, cat_sel, [p_tidy_msg, p_tidy_ok])
+            p_tidy_ok.click(lambda c: plan_tidy(c, True), cat_sel, [p_tidy_msg, p_tidy_ok]).then(
+                plan_view, cat_sel, [p_view, p_drop]).then(plan_pick, cat_sel, [p_item, p_back, p_back_box])
+            cat_sel.change(lambda: ("", gr.update(visible=False)), None, [p_tidy_msg, p_tidy_ok])  # đổi kênh: bỏ bản xem trước
+            p_max.release(plan_max_save, [cat_sel, p_max], p_max_msg)
+            cat_sel.change(plan_max_load, cat_sel, [p_max, p_max_msg])
+            demo.load(plan_max_load, cat_sel, [p_max, p_max_msg])
             cat_sel.change(plan_pick, cat_sel, [p_item, p_back, p_back_box])
             demo.load(plan_pick, cat_sel, [p_item, p_back, p_back_box])
             p_now.click(plan_run_now, cat_sel, p_msg)
@@ -2614,5 +2686,6 @@ if __name__ == "__main__":
     JOBS.mkdir(exist_ok=True)
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1", server_port=int(os.environ.get("VIDAT_PORT", "7860")),
-        inbrowser="--no-browser" not in sys.argv, allowed_paths=[str(JOBS), str(BRAND_DIR), str(ANALYSIS), str(T.ASSETS)], css=CSS,
+        inbrowser="--no-browser" not in sys.argv, allowed_paths=[str(JOBS), str(BRAND_DIR), str(ANALYSIS), str(T.ASSETS),
+                                                              str(LIBRARY)], css=CSS,
         show_error=True)
