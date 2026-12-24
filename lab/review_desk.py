@@ -113,6 +113,32 @@ def free_slots(cat: str, n: int = 6, now: datetime | None = None, kind: str = "l
     return out
 
 
+def slots_for(job: Path, cat: str, n: int = 6) -> list[str]:
+    """Khung giờ trống cho một video. Short cắt từ video dài chỉ nhận khung SAU giờ công khai của video gốc,
+    để link "Xem video đầy đủ" không trỏ vào video còn riêng tư."""
+    start = None
+    jf = job / "job.json"
+    parent = json.loads(jf.read_text(encoding="utf-8")).get("parent") if jf.exists() else None
+    if parent:
+        pm = meta_of(JOBS / parent)
+        at = pm.get("youtube", {}).get("publish_at") or (pm.get("approval") or {}).get("slot")
+        if at:
+            when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            if when > datetime.now(when.tzinfo):
+                start = when
+    return free_slots(cat, n, now=start, kind=kind_of(meta_of(job)))
+
+
+def auto_slot(slug: str) -> str | None:
+    """Giờ công khai tự chọn khi đăng mà không ghi giờ: khung trong lịch nội dung, không có thì khung trống gần nhất."""
+    job = JOBS / slug
+    cat = T.job_category(job)
+    if not cat:
+        return None
+    return ((meta_of(job).get("approval") or {}).get("slot") or planned_slot(job, cat)
+            or (slots_for(job, cat, 1) or [None])[0])
+
+
 def kind_of(meta: dict) -> str:
     return "long" if meta.get("format") == "long" else "short"
 
@@ -156,7 +182,7 @@ def approve(slug: str, checked: list[str], slot: str | None) -> str:
         return "⛔ Video chưa gắn chủ đề chính."
     meta = meta_of(job)
     prev = meta.get("approval") or {}
-    slot = slot or prev.get("slot") or planned_slot(job, cat) or (free_slots(cat, 1, kind=kind_of(meta)) or [None])[0]  # duyệt lại: giữ giờ cũ
+    slot = slot or prev.get("slot") or planned_slot(job, cat) or (slots_for(job, cat, 1) or [None])[0]  # duyệt lại: giữ giờ cũ
     busy = prev.get("finalizing")
     if busy and (datetime.now() - datetime.fromisoformat(busy)).total_seconds() > 4 * 3600:
         busy = None  # cờ cũ (máy tắt giữa chừng): cho render lại

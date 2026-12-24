@@ -284,6 +284,12 @@ def upload(slug: str, privacy: str = "private", publish_at: str | None = None, c
             log("Đã tải phụ đề lên (captions)")
         except HttpError as e:
             log(f"Chưa tải được phụ đề (kết nối lại kênh để cấp quyền mới?): {str(e)[:160]}")
+    try:  # phụ đề ngôn ngữ khác đã dịch sẵn ở Thư viện (subs.py)
+        import subs
+
+        subs.push(yt, job, vid, log)
+    except HttpError as e:
+        log(f"Chưa tải được phụ đề dịch (vào Thư viện bấm lại 'Tạo phụ đề'): {str(e)[:160]}")
     playlist_id = None
     if meta.get("playlist"):
         try:

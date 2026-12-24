@@ -92,6 +92,8 @@ Commit trên máy chưa push: xem `git log origin/main..`.
 - 3D công trình cắt lớp (23/12/2026): phong cách `cutaway3d`, `lab/cutaway.py` + `vendor/.../runtime/cutaway.js`, cho kênh `behind-the-masonry`: hồ sơ đo đạc
   (`dossier.json`) trước kịch bản, MỘT mô hình chung cho cả video, cú máy JSON, toàn khung, không in chữ/phụ đề (`compose.build(clean=True)`). Hỏng thì dừng, không rơi về motion.
   Đã dựng trọn 1 video 16:9 (Cape Hatteras, 3:51); Shorts 9:16 và lịch chạy đêm chưa thử. loc.gov chặn truy cập tự động (không lách), hồ sơ dùng trang NPS và trang công khai khác.
+- Ngôn ngữ (24/12/2026): `subs.py` dịch phụ đề (`subtitles.<mã>.srt`, `subs.json`), tải lên video đã đăng hoặc kèm khi đăng; `localize.py` hai chiều Việt/Anh.
+  Đã thử dịch thật và tải lên với YouTube giả; chưa tải phụ đề lên kênh thật, chưa dựng trọn một bản Anh -> Việt.
 - Bố cục (22/12/2026): cảnh code chỉ vẽ dải giữa khung (`explainer.BANDS`, khung `band-*` trong vendor), tiêu đề/phụ đề đặt ngoài
   dải (`.incode` trong `compose.py`), nhãn AI ở góc trên-phải. Đã dựng thử 1 Shorts; video dài 16:9 chưa thử. Cũng chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
   (file nằm cố định trong `lab/`, không theo `VIDAT_DATA`): sao lưu trước.

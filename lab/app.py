@@ -256,12 +256,22 @@ def yt_args(privacy, when) -> list[str]:
     return a
 
 
-def yt_publish(slug, privacy, when):
+def yt_publish(slug, privacy, when, auto=True):
     if not slug:
         yield "Chọn một video trong danh sách.", "", *job_view(None)
         return
     out = []
-    for line in stream([str(PY), "-u", "youtube_upload.py", "upload", slug, *yt_args(privacy, when)]):
+    args = yt_args(privacy, when)
+    if auto and "--publish-at" not in args and args[1] == "private":  # để trống giờ: tự hẹn theo lịch của kênh
+        import review_desk as R
+
+        slot = R.auto_slot(slug)
+        if slot:
+            args += ["--publish-at", slot]
+            out.append(f"Hẹn giờ công khai theo lịch kênh: {R.slot_label(slot)}")
+        else:
+            out.append("Không tìm được khung giờ trống: video sẽ để riêng tư, không hẹn giờ.")
+    for line in stream([str(PY), "-u", "youtube_upload.py", "upload", slug, *args]):
         if line.startswith("__EXIT__"):
             ok = line == "__EXIT__0" and "Đã tải lên" in "\n".join(out)
             st = "✅ Đã đăng lên YouTube" if ok else ("⚠ " + next((l.split("CẦN THIẾT LẬP:")[1] for l in out if "CẦN THIẾT LẬP:" in l), "") if "CẦN THIẾT LẬP" in "\n".join(out)
@@ -679,21 +689,74 @@ def cast_approve(tid):
     return cast_view(tid)
 
 
-def en_topics():
-    return [(t["name"], t["id"]) for t in T.load() if t.get("lang") == "en"]
+LOC_NAME = {"vi": "tiếng Việt", "en": "tiếng Anh"}
+
+
+def _src_lang(slug, cat=None) -> str:
+    """Ngôn ngữ của video đang chọn; chưa chọn video thì theo kênh."""
+    if slug and (JOBS / slug / "script.json").exists():
+        import i18n
+
+        return i18n.job_lang(JOBS / slug)
+    return (T.get(cat) or {}).get("lang") or "vi"
+
+
+def loc_ui(slug, cat):
+    """Khung ngôn ngữ ở Thư viện đổi theo video/kênh: Việt -> bản Anh, Anh -> bản Việt; phụ đề bỏ ngôn ngữ gốc."""
+    import subs
+
+    src = _src_lang(slug, cat)
+    dst = "vi" if src == "en" else "en"
+    ch = [(t["name"], t["id"]) for t in T.load() if (t.get("lang") or "vi") == dst]
+    langs = [(v[1].capitalize(), k) for k, v in subs.LANGS.items() if k != src]
+    return (gr.update(choices=ch, value=None, label=f"Kênh {LOC_NAME[dst]}"),
+            gr.update(value=f"Tạo bản {LOC_NAME[dst]}"), gr.update(choices=langs, value=[dst]), subs_note(slug))
+
+
+def subs_note(slug) -> str:
+    import subs
+
+    if not slug:
+        return ""
+    st, ok = subs._state(JOBS / slug), {lg for lg, _ in subs.ready(JOBS / slug)}
+    rows = []
+    for lg, v in st.items():
+        if lg in subs.LANGS:
+            where = ("cũ, video đã dựng lại: bấm Tạo phụ đề để dịch lại" if lg not in ok
+                     else "đã có trên YouTube" if v.get("up") else "đã lưu trên máy, chưa tải lên")
+            rows.append(f"{subs.LANGS[lg][1]} ({where}): `{JOBS / slug / v['file']}`")
+    return "**Phụ đề dịch:** " + " · ".join(rows) if rows else ""
+
+
+def make_subs(slug, langs, push):
+    if not slug or not langs:
+        yield "", "Chọn video và ít nhất một ngôn ngữ phụ đề.", subs_note(slug)
+        return
+    log = []
+    for line in stream([str(PY), "-u", "subs.py", slug, "--langs", ",".join(langs)] + (["--upload"] if push else [])):
+        if line.startswith("__EXIT__"):
+            code = int(line[8:])
+            msg = ("✅ Xong phụ đề" if code == 0 else "⏸ Hết lượt Claude, thử lại khi có lượt" if code == llm.EXIT_LIMIT
+                   else "⛔ " + (log[-1] if log else "Lỗi khi tạo phụ đề"))
+            yield "\n".join(log), msg, subs_note(slug)
+            return
+        log.append(line)
+        yield "\n".join(log[-200:]), "⏳ Đang làm phụ đề…", gr.update()
 
 
 def localize_video(slug, target):
     if not slug:
         yield ("Chọn một video trong danh sách.", "", *job_view(None))
         return
+    dst = "vi" if _src_lang(slug) == "en" else "en"
     if not target or not T.get(target):
-        yield ("", "⛔ Chọn kênh tiếng Anh (tạo một chủ đề chính, đặt Ngôn ngữ = Tiếng Anh ở tab Chủ đề chính).", *job_view(slug))
+        yield ("", f"⛔ Chọn kênh {LOC_NAME[dst]} (tạo một chủ đề chính, đặt Ngôn ngữ của kênh ở tab Chủ đề chính). Chỉ cần phụ đề thì dùng "
+                   "**Tạo phụ đề** ngay bên dưới, không cần kênh mới.", *job_view(slug))
         return
     if R.state(R.JOBS / slug) not in ("đã duyệt", "đã đăng"):
-        yield ("", "⛔ Chỉ chuyển thể video tiếng Việt ĐÃ DUYỆT (tab Duyệt).", *job_view(slug))
+        yield ("", "⛔ Chỉ chuyển thể video ĐÃ DUYỆT (tab Duyệt).", *job_view(slug))
         return
-    yield from run_pipeline([str(PY), "-u", "localize.py", slug, "--category", target], f"{slug}-en")
+    yield from run_pipeline([str(PY), "-u", "localize.py", slug, "--category", target], f"{slug}-{dst}")
 
 
 # ---------------------------------------------------------------- actions
@@ -913,7 +976,7 @@ def review_open(slug, cat):
     th = job / meta["thumbnail"] if meta.get("thumbnail") else None
     items = R.checklist(job)
     done = [x for x in meta.get("approval", {}).get("checked", []) if x in items]
-    slots = R.free_slots(cat, kind=R.kind_of(meta)) if cat else []
+    slots = R.slots_for(job, cat) if cat else []
     cur = meta.get("approval", {}).get("slot") or (R.planned_slot(job, cat) if cat else None)
     if cur and cur not in slots:
         slots = [cur] + slots
@@ -2097,9 +2160,16 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                     l_note = gr.Markdown()
                     with gr.Row():
                         yt_btn = gr.Button("Đăng lên kênh YouTube của chủ đề", variant="primary")
+                        yt_auto_slot = gr.Checkbox(value=True, label="Tự hẹn giờ công khai theo lịch kênh (khi ô hẹn giờ để trống)")
                     with gr.Row():
-                        en_cat = gr.Dropdown(choices=en_topics(), label="Kênh tiếng Anh", scale=2)
-                        en_btn = gr.Button("Tạo bản tiếng Anh", scale=1)
+                        sub_langs = gr.Dropdown(choices=[], multiselect=True, label="Thêm phụ đề (không tạo video mới)", scale=2)
+                        with gr.Column(scale=1, min_width=160):
+                            sub_up = gr.Checkbox(value=True, label="Tải lên YouTube nếu video đã đăng")
+                            sub_btn = gr.Button("Tạo phụ đề")
+                    sub_md = gr.Markdown()
+                    with gr.Row():
+                        en_cat = gr.Dropdown(choices=[], label="Kênh ngôn ngữ khác", scale=2)
+                        en_btn = gr.Button("Tạo bản ngôn ngữ khác", scale=1)
                     with gr.Row():
                         from_stage = gr.Dropdown(list(STAGE_VI.values()), value="Dựng", label="Chạy lại từ bước")
                         redo = gr.Button("Chạy lại", variant="secondary")
@@ -2121,11 +2191,13 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             refresh.click(jobs_update, [cat_sel, only_cat], jobs)
             only_cat.change(jobs_update, [cat_sel, only_cat], jobs)
             assign_btn.click(assign_job, [jobs, cat_sel, only_cat], [l_status, jobs, l_video, l_title, l_desc, l_tags, l_note])
-            yt_btn.click(yt_publish, [jobs, yt_privacy, yt_when], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
+            yt_btn.click(yt_publish, [jobs, yt_privacy, yt_when, yt_auto_slot], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="youtube")
             jobs.input(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(stage_choices, jobs, [from_stage, stage_hint])
             en_btn.click(localize_video, [jobs, en_cat], [l_log, l_status, l_video, l_title, l_desc, l_tags, l_note],
                          concurrency_id="pipeline")
+            sub_btn.click(make_subs, [jobs, sub_langs, sub_up], [l_log, l_status, sub_md], concurrency_id="youtube")
+            jobs.change(loc_ui, [jobs, cat_sel], [en_cat, en_btn, sub_langs, sub_md])
             open_btn.click(job_view, jobs, [l_video, l_title, l_desc, l_tags, l_note]).then(bp_view, jobs, [bp_gal, bp_md]).then(
                 stage_choices, jobs, [from_stage, stage_hint])
             bp_go.click(bp_make, jobs, [bp_gal, bp_md], concurrency_id="pipeline")
@@ -2674,7 +2746,8 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
     demo.load(load_brand_ui, None, [channel, logo])
     demo.load(env_status, None, env_msg)
     demo.load(plan_view, cat_sel, [p_view, p_drop])
-    demo.load(lambda: gr.update(choices=en_topics()), None, en_cat)
+    demo.load(loc_ui, [jobs, cat_sel], [en_cat, en_btn, sub_langs, sub_md])
+    cat_sel.change(lambda c: loc_ui(None, c), cat_sel, [en_cat, en_btn, sub_langs, sub_md])
     demo.load(plan_task_status, cat_sel, p_task)
     cat_sel.change(plan_view, cat_sel, [p_view, p_drop])
     cat_sel.change(plan_task_status, cat_sel, p_task)

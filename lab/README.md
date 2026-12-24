@@ -425,15 +425,28 @@ xem nhất để làm phần 2, nhắc quy tắc đăng đều từ 2027).
 .\venv\Scripts\python.exe growth.py show <id>
 ```
 
-## Bản tiếng Anh cho kênh quốc tế (`localize.py`)
+**Hẹn giờ khi đăng từ Thư viện:** để trống ô hẹn giờ thì nút đăng tự chọn khung trống theo lịch kênh (bỏ tích **Tự hẹn giờ** nếu muốn để riêng tư vô thời hạn). Short cắt từ video dài luôn được hẹn sau video gốc.
 
-1. Tạo một chủ đề chính mới, đặt **Ngôn ngữ của kênh = Tiếng Anh**, kết nối kênh YouTube tiếng Anh riêng. Giờ đăng tính
+## Phụ đề ngôn ngữ khác và bản ngôn ngữ khác (`subs.py`, `localize.py`)
+
+### Chỉ thêm phụ đề (không tạo video hay kênh mới)
+**Thư viện** → chọn video → **Thêm phụ đề** (chọn được nhiều trong 12 ngôn ngữ; sẵn tiếng Việt cho video tiếng Anh và ngược lại) → **Tạo phụ đề**.
+- Claude dịch `subtitles.srt`, giữ nguyên mốc giờ (cụm chữ ngắn được gộp thành dòng đủ ý). Kết quả: `jobs/<tên>/subtitles.<mã>.srt`, sửa tay được.
+- Video đã đăng: tích **Tải lên YouTube nếu video đã đăng** để thêm phụ đề vào đúng video. Bấm lại thì thay bản cũ, không tạo trùng.
+- Video chưa đăng: phụ đề tự tải kèm khi đăng. Dựng lại video làm đổi mốc giờ thì phải bấm dịch lại (bản cũ không được tải lên).
+- Video có phụ đề in sẵn trong hình thì người xem bật phụ đề dịch sẽ thấy hai lớp chữ. Video 3D cắt lớp không in chữ nên không bị.
+- Lệnh: `python subs.py <slug> --langs vi,es [--upload] [--force]`.
+
+### Tạo bản ngôn ngữ khác thành video mới
+Nút đổi theo ngôn ngữ video: video tiếng Việt có **Tạo bản tiếng Anh**, video tiếng Anh có **Tạo bản tiếng Việt**.
+
+1. Cần một chủ đề chính (kênh) khác, đúng **Ngôn ngữ của kênh**, đã nối kênh YouTube riêng. Giờ đăng tính
    theo giờ Việt Nam: muốn ra khoảng 18:00 giờ miền Đông nước Mỹ thì đặt 06:00.
-2. Ở **Thư viện**, chọn video tiếng Việt ĐÃ DUYỆT, chọn kênh tiếng Anh, bấm **Tạo bản tiếng Anh**.
-3. Claude chuyển thể (không dịch từng chữ; đổi 115 thành số cấp cứu địa phương, bỏ tham chiếu chỉ có ở Việt Nam; giữ mọi
-   khẳng định sức khỏe đã kiểm chứng), dùng lại ảnh/clip Flow của bản gốc (không tốn thêm credit), giọng Anh Edge (lỗi
-   thì Kokoro offline), biên tập lại bằng tiếng Anh, SEO/nguồn/bình luận ghim/PDF bằng tiếng Anh.
-4. Video mới `jobs\<slug>-en` vào tab Duyệt của kênh tiếng Anh, kèm danh sách chỗ đã đổi (`localize.md`, tiếng Việt).
+2. Ở **Thư viện**, chọn video ĐÃ DUYỆT, chọn kênh, bấm nút.
+3. Claude chuyển thể (không dịch từng chữ; đổi số cấp cứu, đơn vị, tham chiếu địa phương; giữ mọi khẳng định đã kiểm chứng), dùng lại
+   ảnh/clip Flow và mô hình 3D của bản gốc, cảnh code được vẽ lại theo ngôn ngữ mới; giọng Anh Edge (lỗi thì Kokoro) hoặc giọng Việt VieNeu;
+   biên tập, SEO, nguồn, bình luận ghim, PDF theo ngôn ngữ mới.
+4. Video mới `jobs\<slug>-en` hoặc `-vi` vào tab Duyệt của kênh đó, kèm danh sách chỗ đã đổi (`localize.md`, tiếng Việt).
 
 Kênh tiếng Anh cũng lập được lịch nội dung (mùa vụ và ngày lễ Mỹ/Anh: Mother's Day, Thanksgiving, Grandparents Day...).
 Thị trường tiếng Anh cạnh tranh hơn và YouTube xem xét nội dung sức khỏe kỹ hơn: bạn cần tự nghe/đọc duyệt bản tiếng Anh.
