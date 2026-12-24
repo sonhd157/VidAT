@@ -673,7 +673,7 @@ hoặc tích **Tự làm sản phẩm phụ sau khi duyệt video** (tab Chủ �
 
 Dùng **YouTube Data API v3 chính thức** (miễn phí, OAuth). Thiết lập một lần:
 
-1. [Google Cloud Console](https://console.cloud.google.com/): tạo dự án, bật **YouTube Data API v3**.
+1. [Google Cloud Console](https://console.cloud.google.com/): tạo dự án, bật **YouTube Data API v3** và **YouTube Analytics API** (thiếu cái sau thì hai nút lấy số liệu báo link để bật).
 2. **Google Auth Platform**: tạo màn hình đồng ý loại External, thêm Gmail của bạn vào **Test users**.
 3. **Clients → Create client → Desktop app**, tải JSON, lưu thành `lab\client_secret.json`
    (hoặc kéo vào ô trong tab Cài đặt).

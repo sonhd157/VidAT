@@ -38,7 +38,7 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 - Không tạo lịch Windows (`schtasks /Create`): người dùng tự bấm "Bật".
 - Commit xong không tự push nếu người dùng không yêu cầu.
 
-## Trạng thái hiện tại (20/12/2026)
+## Trạng thái hiện tại (24/12/2026)
 Commit trên máy chưa push: xem `git log origin/main..`.
 
 ### Kế hoạch A → B → C (người dùng duyệt 20/12/2026): ĐÃ XONG
@@ -98,12 +98,24 @@ Commit trên máy chưa push: xem `git log origin/main..`.
   dải (`.incode` trong `compose.py`), nhãn AI ở góc trên-phải. Đã dựng thử 1 Shorts; video dài 16:9 chưa thử. Cũng chưa chạy bấm "Tạo video" thật với công tắc kênh. Khi thử mã đọc/ghi `topics.json`, KHÔNG gọi `topics._save` với dữ liệu giả
   (file nằm cố định trong `lab/`, không theo `VIDAT_DATA`): sao lưu trước.
 
+### Vận hành thật (24/12/2026)
+- Ba kênh đã nối YouTube và đã đăng video: `song-khoe-song-an` (Việt, người ngoài 50), `boom-bust-math` (Anh, tài chính),
+  `behind-the-masonry` (Anh, 3D cắt lớp). Người dùng chưa muốn/được khuyên chưa mở kênh thứ 4 (xét lại khoảng giữa 02/2027).
+- Google Cloud đã bật YouTube Data API v3 và Analytics API; không cần API nào khác. Chưa bật thì báo link bật
+  (`youtube_upload.check_api`), không ghi `stats.json` rỗng.
+- Đăng từ Thư viện mà để trống giờ: tự hẹn theo lịch kênh (`review_desk.auto_slot`); Short cắt từ video dài hẹn SAU video
+  gốc (`review_desk.slots_for`). Đổi giờ video đã tải lên: chưa có nút/lệnh trong tool.
+- Behind the Masonry: lịch chạy đêm, video dài 16:9 và Shorts 9:16 đã dựng và tải lên. Trước khi thêm công trình vào kế
+  hoạch nên kiểm tra số đo công khai; trong kế hoạch 24/12, Krak des Chevaliers và Petra còn thiếu số đo bên trong
+  (ghi ở cột Lý do), cần tìm bản vẽ hoặc thay.
+- Facebook: khuyên mở một Page cho Sống Khỏe Sống An trước; người dùng tự tạo app và token. Chưa thử với Page thật.
+
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
 Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video; cảnh quay thật của
 người dùng vào thư viện kênh (hướng 3 khi Flow hết lượt) (xem STRATEGY.md).
 Không làm "thu chi", "theo dõi tin", bộ hồ sơ tài trợ/ebook.
 
 ### Chưa kiểm chứng được
-Ổ cứng ngoài thật; đăng YouTube/đọc số liệu thật (chưa kết nối kênh, nên `growth.fetch` chưa chạy với YouTube
-Analytics thật: chiều `creatorContentType` có lối dự phòng về tổng kênh); website MCP thật; đăng Facebook thật; tạo ảnh
-nhân vật và ảnh tham chiếu trên Flow (Flow hết lượt hôm 20/12).
+Ổ cứng ngoài thật; `analytics.py` lấy số liệu từng video và `learn` sau khi bật Analytics API (`growth.fetch` đã chạy
+thật với cả ba kênh); tải phụ đề dịch (`subs.py`) lên video thật; website MCP thật; đăng Facebook thật; tạo ảnh nhân vật
+và ảnh tham chiếu trên Flow (Flow hết lượt hôm 20/12).
