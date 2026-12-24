@@ -68,6 +68,7 @@ def fetch(tid: str, log=print) -> dict:
         try:
             r = ya.reports().query(**q).execute()
         except HttpError as e:
+            Y.check_api(e)
             log(f"  Analytics không trả theo loại nội dung ({e.status_code}); dùng tổng kênh")
             q.pop("dimensions")
             r = ya.reports().query(**q).execute()

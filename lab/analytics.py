@@ -88,6 +88,7 @@ def fetch(tid: str) -> list[dict]:
                     stats = dict(zip([h["name"] for h in r["columnHeaders"]], r["rows"][0]))
                 break
             except HttpError as e:
+                Y.check_api(e)  # dừng ngay, không ghi số 0 giả vào stats.json
                 if metrics == BASE_METRICS:
                     log(f"  {job.name}: lỗi Analytics ({e.status_code})")
         curve = []

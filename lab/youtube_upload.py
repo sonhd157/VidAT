@@ -161,6 +161,16 @@ def bound_service(tid: str):
     return yt, cat, title
 
 
+def check_api(e: BaseException) -> None:
+    """Dự án Google Cloud chưa bật API: báo cách bật bằng tiếng Việt thay vì lỗi 403 khó hiểu."""
+    s = str(e)
+    if "has not been used in project" not in s and "accessNotConfigured" not in s and "SERVICE_DISABLED" not in s:
+        return
+    m = re.search(r"https://console\.developers\.google\.com/apis/api/[\w./-]+\?project=\d+", s)
+    link = m.group(0) if m else "https://console.cloud.google.com/apis/library"
+    raise NeedSetup(f"Dự án Google Cloud chưa bật API cần dùng. Mở {link} , bấm Enable (Bật), đợi vài phút rồi bấm lại.")
+
+
 def clean_tag(h: str) -> str:
     return re.sub(r"[<>#]", "", h).strip()
 
