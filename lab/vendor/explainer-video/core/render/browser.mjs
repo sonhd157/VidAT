@@ -61,6 +61,8 @@ export async function launchHeadlessBrowser() {
       "--enable-webgl",
       "--ignore-gpu-blocklist",
       "--use-gl=angle",
+      // máy có hai card: Chrome ẩn mặc định dùng card tích hợp; ép card rời (VIDAT_GPU=0 để tắt)
+      ...(process.platform === "win32" && process.env.VIDAT_GPU !== "0" ? ["--use-angle=d3d11", "--force_high_performance_gpu"] : []),
       "--font-render-hinting=none",
       "--hide-scrollbars",
       "--mute-audio",

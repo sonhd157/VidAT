@@ -20,3 +20,5 @@ Sửa của VidAT (22/12/2026): `sketch-fx.js` — `drawChalkStroke`/`drawMarker
 
 Của riêng VidAT (23/12/2026), không có trong repo gốc: `core/runtime/cutaway.js` (bộ dựng công trình 3D cắt lớp, mặt cắt tô kín bằng stencil) và
 `core/render/cutsheet.mjs` (chụp nhiều khung trong một lần mở trình duyệt). Dùng qua `lab/cutaway.py`.
+Thêm 24/12/2026: `core/runtime/cutaway-world.js` (biển nổi sóng, trời mây, mưa, sóng bắn, tia đèn, người có nét mặt, thẻ sơ đồ 2D).
+- `core/render/browser.mjs`: trên Windows ép Chrome ẩn dùng card đồ họa rời (`--use-angle=d3d11 --force_high_performance_gpu`); đặt `VIDAT_GPU=0` để tắt.

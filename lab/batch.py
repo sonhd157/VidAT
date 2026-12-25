@@ -317,6 +317,14 @@ def _main() -> None:
                 growth.fetch(a.category, log=lambda m: log("  " + m.strip()))
             except BaseException as e:  # noqa: BLE001
                 log(f"  bỏ qua cập nhật tiến độ: {e}")
+    import weekly
+
+    if weekly.stale():
+        log("Làm báo cáo tuần cho các kênh...")
+        try:
+            weekly.build(log=lambda m: log("  " + m.strip()))
+        except BaseException as e:  # noqa: BLE001
+            log(f"  bỏ qua báo cáo tuần: {e}")
     import links
 
     if links.stale(a.category):

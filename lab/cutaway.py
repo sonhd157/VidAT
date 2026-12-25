@@ -247,8 +247,13 @@ Vị trí đặt: x, y (ĐÁY của khối), z, ry (độ, xoay quanh trục đ�
 - p.box({w,h,d}) hộp (tâm ở x,z). p.cyl({r, r2, h}) trụ/nón cụt. p.lathe({pts:[[bán kính,y],...]}) tròn xoay từ đa giác KÍN.
 - p.extrude({pts:[[x,y],..], holes:[[[x,y],..]], depth}) đùn đa giác đứng, dày theo z.
 Bối cảnh: K.ground({size hoặc w,d, depth, holes, round, mat:"grass"|"gravel"|"rock"}) (khoét holes đúng chỗ hầm, móng, hào; depth sâu hơn hầm),
-K.rock({r, r2, h, y}) mỏm đá (đỉnh ở y), K.water({size, y, round, holes}), K.tree({x,z,h}), K.person({x,y,z}) người cao 1,75 m để thấy tỉ lệ (2-5 người, ĐỨNG TRÊN SÀN,
-đặt trong các phòng và cạnh cửa), K.lamp({x,y,z,range,power}) đèn ấm trong phòng (tối đa 6; mỗi phòng/tầng chính một đèn, giữa phòng, dưới trần).
+K.rock({r, r2, h, y}) mỏm đá (đỉnh ở y), K.water({size, y, round, holes}) nước tĩnh (hào, hồ), K.tree({x,z,h}),
+K.sea({y, r}) BIỂN NỔI SÓNG kèm trời mây (công trình giữa biển hoặc sát biển: hải đăng, pháo đài biển; KHÔNG dùng cùng K.water; y = mực nước,
+r = bán kính đảo đá/chân công trình tại mực nước, đá phải nhô trên y),
+K.person({x,y,z,ry,pose,mood,coat,hat,beard,woman}) người 1,75 m có mặt và quần áo. y là mặt sàn; ry hướng mặt (0 = nhìn ra phía người xem);
+pose "stand"|"sit"|"walk"|"point"|"work"|"talk"; action "talk"|"eat"|"stir"|"idle" (người cử động: nói, ăn, khuấy nồi); mood "neutral"|"smile"|"worried"|"surprised"; coat "#hex"; hat "cap"|"brim"|"none"; beard, woman true|false.
+Đặt 3-8 người làm ĐÚNG việc của nơi đó (nấu ăn, trực đèn, ngồi ăn), quay mặt vào nhau hoặc chéo ra phía trước (không quay lưng về az 0), không đứng xuyên đồ đạc. Trang phục hợp thời đại.
+K.lamp({x,y,z,range,power}) đèn ấm trong phòng (tối đa 6; mỗi phòng/tầng chính một đèn, giữa phòng, dưới trần).
 Vật liệu: ashlar, limestone, granite, sandstone, rubble, brick, concrete, plaster, whitewash, timber, slate, tile, lead, iron, copper, brass, glass, earth, grass, gravel, rock, water.
 QUY TẮC KHỐI: hai phần không chiếm cùng chỗ (tường trong nằm hẳn trong lòng tường ngoài, sàn chạm mặt trong tường, hở hoặc lún ≤ 0,02 m); không để hai mặt trùng khít
 cùng mặt phẳng. Chỗ người đi qua (cầu thang xuyên sàn) phải khoét lỗ sàn. Tường tròn nhiều lớp dùng nhiều ring."""
@@ -265,7 +270,7 @@ Kịch bản sẽ nói tới (mọi bộ phận được nhắc phải có trong
 
 Yêu cầu:
 - Dùng ĐÚNG kích thước mét trong hồ sơ; chỗ estimated thì theo tỉ lệ hợp lý. Mặt đẹp nhất để cắt (thấy nhiều phòng, cầu thang nhất) quay về phía trước (az 0).
-- Chi tiết đủ để thật: bậu cửa, dầm sàn, lan can, bệ, gờ mái, đồ đạc hoặc thiết bị chính trong phòng (khối đơn giản), nhưng không thêm bộ phận không có trong hồ sơ
+- Phòng có người hoặc được quay bên trong phải BÀY ĐỒ như đang dùng: kệ, thùng, hòm, chén bát, nồi, nến, quần áo treo, giường tầng (5-12 món\n  mỗi phòng, khối nhỏ, sát tường, chừa lối đi); đèn K.lamp đặt gần nơi người làm việc.\n- Chi tiết đủ để thật: bậu cửa, dầm sàn, lan can, bệ, gờ mái, đồ đạc hoặc thiết bị chính trong phòng (khối đơn giản), nhưng không thêm bộ phận không có trong hồ sơ
   mà người xem sẽ tưởng là thật.
 - Chỉ dùng K, Math và các hàm trên; được dùng const, for, hàm mũi tên. KHÔNG import, KHÔNG dùng window/document/THREE, không số ngẫu nhiên. 60-220 dòng.
 {feedback}
@@ -425,15 +430,27 @@ def make_model(job: Path, d: dict, script: dict, log=print, progress=None) -> st
 SHOT_DOC = """Một CÚ MÁY là JSON:
 {"cam": [khóa, khóa, (khóa)], "cut": {...}, "show"/"hide"/"ghost"/"focus": ["id",..], "build": ["id",..], "explode": {"amount": 0.3-1, "ids": [..]},
  "labels": [{"part":"id","text":"Gallery","t":0.4}], "measure": [{"a":[x,y,z],"b":[x,y,z],"text":"30 ft","t":0.5}],
- "path": {"kind":"people|water|smoke|force|light","pts":[[x,y,z],...],"t0":0.15}, "light":"day"|"night"}
+ "path": {"kind":"people|water|smoke|force|light","pts":[[x,y,z],...],"t0":0.15}, "light":"day"|"night",
+ "weather":"clear"|"overcast"|"storm", "splash":{"az":độ,"height":m,"t":0.2}, "beam":{"at":[x,y,z],"len":m}}
+HOẶC cảnh sơ đồ 2D (không quay mô hình): {"card": {"kind":..., "title":"tối đa 6 từ", ...}}
 - cam: 2-3 khóa, máy lượn êm từ khóa đầu tới khóa cuối suốt cảnh. Khóa {"az":độ, "el":độ cao -5..75, "look":"id" | ["id","id"] | [x,y,z] | bỏ trống = cả công trình,
   "zoom":0.8-2}: tự canh khung vừa phần được nhìn. Đi vào trong phòng: {"pos":[x,y,z], "look":[x,y,z] hoặc "id", "fov":50} (đứng trong lòng phòng, cao mắt 1,6 m
   trên sàn; cảnh trong phòng thì mọi khóa đều có pos và không cắt). Mỗi cảnh lệch góc 15-50 độ hoặc đẩy vào/lùi ra rõ; không đứng yên, không quay quá 90 độ.
 - cut: {"type":"half","az":A} bỏ nửa phía A; {"type":"quarter","az":A} bỏ góc phần tư quanh hướng A; {"type":"level","y":m} bỏ phần trên cao độ y (nhìn mặt bằng, el 45-70);
   "at":[x,z] vị trí lát cắt (mặc định giữa công trình); "from":0,"to":1,"t0":0.05,"t1":0.45: lưỡi cắt chạy vào trong cảnh; "from":1 = đã cắt sẵn từ đầu; "to":0,"from":1 = khép lại;
-  "keep":["id"] phần không bị cắt (vd cầu thang, máy móc). HƯỚNG NHÌN PHẢI Ở PHÍA BỊ CẮT: |az máy - az cắt| ≤ 40, nếu không sẽ thấy mặt ngoài.
+  "keep":["id"] phần không bị cắt (vd cầu thang, máy móc). KHÔNG bao giờ đưa vỏ hay tường của phòng muốn nhìn vào trong (phòng kín, hộp treo...) vào keep, kẻo thành khối hộp đặc. HƯỚNG NHÌN PHẢI Ở PHÍA BỊ CẮT: |az máy - az cắt| ≤ 40, nếu không sẽ thấy mặt ngoài.
 - show: chỉ hiện các phần này (đất, nước luôn hiện); hide: giấu; ghost: làm trong mờ để thấy bên trong; focus: phần khác tối đi; build: các phần mọc lên lần lượt;
   explode: các phần tách nhau theo chiều cao.
+- weather: chỉ có tác dụng ngoại cảnh. Mô hình có biển thì mặc định "overcast"; "storm" (sóng lớn, mưa, gió) khi lời nói về bão, gió, sóng; "clear" = nền trơn không biển.
+  splash: sóng đập vào chân công trình bắn cao (chỉ khi có biển), az = phía bị đập (chọn phía máy nhìn thấy), height đúng nghĩa lời đọc. beam: tia đèn quét (hải đăng), at = tâm đèn.
+- Người: cảnh trong phòng nên đi GẦN người (pos cách người 1,5-3 m, cao mắt, fov 38-50, nhìn vào mặt: look = [x, y sàn + 1.5, z] của người) để thấy nét mặt.
+  Đừng để người đứng chắn thứ đang nói tới.
+- card (tối đa khoảng 1/6 số cảnh, không ở cảnh đầu và cuối, chỉ khi sơ đồ nói rõ hơn mô hình):
+  "bars": {"items":[{"label":"...","value":số,"text":"số kèm đơn vị"}]} so sánh 2-4 đại lượng;
+  "rings": {"items":[{"label":"tầng/phòng","outer":đường kính ngoài m,"inner":đường kính trong m,"text":"cao độ"}]} 2-4 mặt cắt ngang cho thấy tường dày mỏng;
+  "people": {"items":[{"label":"3 keepers","count":3}]}; "list": {"items":[{"label":"...","text":"...","hot":true}]} tối đa 7 dòng;
+  "quote": {"text":"trích ĐÚNG NGUYÊN VĂN một đoạn trong lời đọc của cảnh","by":""}.
+  Số trên thẻ phải là số lời đọc nói hoặc số có nguồn.
 - labels: tên ngắn 1-3 từ. measure: thước đo giữa hai điểm trên mô hình. path: mũi tên chạy theo đường (đường người đi, nước, khói, lực truyền xuống)."""
 
 SHOTS = """Bạn là đạo diễn hình cho video {fmt} dựng 3D cắt lớp "{title}". Cả video dùng MỘT mô hình 3D đã dựng xong; bạn chỉ lên cú máy cho từng cảnh.
@@ -499,6 +516,62 @@ def _within(pos, box) -> bool:
     return bool(pos) and (box is None or (box[0] <= pos[0] <= box[1] and box[2] <= pos[2] <= box[3]))
 
 
+def strikes(shots: list[dict], starts: list[float]) -> list[list[float]]:
+    """Sét cho cảnh bão: mỗi cảnh một lần, cách lần trước ít nhất 9 giây. Trả giây tính trong cảnh (hình và tiếng dùng chung)."""
+    out, last = [], -99.0
+    for i, (s, a) in enumerate(zip(shots, starts)):
+        at = 0.9 + (i * 7919 % 13) * 0.12
+        if s.get("weather") == "storm" and a + at - last >= 9 and at < s.get("dur", 6) - 1.5:
+            out.append([round(at, 2)])
+            last = a + at
+        else:
+            out.append([])
+    return out
+
+
+def _card(c, spoken: str, solid: str) -> dict | None:
+    """Thẻ sơ đồ 2D hợp lệ; số không có nguồn hoặc trích dẫn không có trong lời đọc thì bỏ cả thẻ."""
+    import motion
+
+    if not isinstance(c, dict) or c.get("kind") not in ("bars", "rings", "people", "list", "quote"):
+        return None
+    cut = lambda v, n: re.sub(r"\s+", " ", str(v or "")).strip()[:n]  # noqa: E731
+    src = f"{spoken} ; {solid}"
+    ok = lambda t: motion._digits_ok({"s": [t]}, src)  # noqa: E731
+    out = {"kind": c["kind"], "title": cut(c.get("title"), 48)}
+    if not ok(out["title"]):
+        out["title"] = ""
+    if c["kind"] == "quote":
+        norm = lambda t: re.sub(r"[^\w]+", " ", t.lower()).strip()  # noqa: E731
+        out["text"] = cut(c.get("text"), 180)
+        out["by"] = cut(c.get("by"), 40)
+        return out if out["text"] and norm(out["text"]) in norm(spoken) and ok(out["by"]) else None
+    items = []
+    for q in (c.get("items") if isinstance(c.get("items"), list) else [])[:7 if c["kind"] == "list" else 4]:
+        if not isinstance(q, dict):
+            continue
+        it = {"label": cut(q.get("label"), 34), "text": cut(q.get("text"), 28)}
+        if not it["label"] or not ok(it["label"]) or not ok(it["text"]):
+            return None
+        if c["kind"] == "bars":
+            it["value"] = _f(q.get("value"), 0, 1e9)
+            if it["value"] is None or not ok(it["text"] or str(q.get("value"))):
+                return None
+        if c["kind"] == "rings":
+            it["outer"], it["inner"] = _f(q.get("outer"), 0.1, 500), _f(q.get("inner"), 0, 500, 0.0)
+            if it["outer"] is None:
+                return None
+        if c["kind"] == "people":
+            it["count"] = int(_f(q.get("count"), 1, 12, 1))
+            if not ok(str(it["count"])):
+                return None
+        if c["kind"] == "list":
+            it["hot"] = q.get("hot") is True
+        items.append(it)
+    out["items"] = items
+    return out if items else None
+
+
 def clean_shot(s: dict, ids: set[str], spoken: str, solid: str, dur: float, box=None) -> dict:
     """Chỉ giữ trường hợp lệ; nhãn và thước đo có số không nguồn thì bỏ."""
     import motion
@@ -506,6 +579,8 @@ def clean_shot(s: dict, ids: set[str], spoken: str, solid: str, dur: float, box=
     s = s if isinstance(s, dict) else {}
     known = lambda v: [q for q in (v if isinstance(v, list) else [v]) if q in ids or q == "people"]  # noqa: E731
     out: dict = {"dur": round(dur, 3), "cam": []}
+    if card := _card(s.get("card"), spoken, solid):
+        return {"dur": out["dur"], "cam": [], "card": card}
     for k in (s.get("cam") if isinstance(s.get("cam"), list) else [])[:4]:
         if not isinstance(k, dict):
             continue
@@ -561,6 +636,12 @@ def clean_shot(s: dict, ids: set[str], spoken: str, solid: str, dur: float, box=
         out["path"] = {"kind": p.get("kind") if p.get("kind") in ("people", "water", "smoke", "force", "light") else "people", "pts": pts[:24], "t0": _f(p.get("t0"), 0, 0.8, 0.15)}
     if s.get("light") == "night":
         out["light"] = "night"
+    if s.get("weather") in ("clear", "overcast", "storm"):
+        out["weather"] = s["weather"]
+    if isinstance(sp := s.get("splash"), dict):
+        out["splash"] = {"az": _f(sp.get("az"), -720, 720, 0), "height": _f(sp.get("height"), 1, 60, 10), "t": _f(sp.get("t"), 0, 0.9, 0.15)}
+    if isinstance(bm := s.get("beam"), dict) and (at := _pt(bm.get("at"))):
+        out["beam"] = {"at": at, "len": _f(bm.get("len"), 5, 600, 80)}
     return out
 
 
@@ -576,6 +657,9 @@ def _trim_text(shots: list[dict]) -> None:
         for k, s in enumerate(only):
             if k not in kept:
                 s.pop("measure")
+    cards = [i for i, s in enumerate(shots) if s.get("card")]
+    for i in cards[max(1, round(len(shots) / 5)):]:  # quá nhiều thẻ: trả lại cú lượn quanh mô hình
+        shots[i] = {"dur": shots[i]["dur"], "cam": [{"az": 25, "el": 14}, {"az": 55, "el": 18}]}
     seen: set[str] = set()
     for s in shots:  # nhãn đã dùng ở cảnh trước thì thôi
         ls = [l for l in s.get("labels", []) if l["text"].lower() not in seen]
@@ -680,8 +764,10 @@ def make_scenes(job: Path, proj: Path, script: dict, timing: dict, xfade: float,
     body = make_model(job, d, script, log, progress)
     shots = make_shots(job, d, script, body, need, aspect, log, progress)
     thumbs(job, script, body, log)
+    hits = strikes(shots, [float(t["start"]) for t in tms])
+    shots = [s | {"clock": round(float(tms[i]["start"]), 3)} | ({"strikes": hits[i]} if hits[i] else {}) for i, s in enumerate(shots)]
     (proj / "assets" / "flow").mkdir(parents=True, exist_ok=True)
-    engine = (E.ENGINE / "core" / "runtime" / "cutaway.js").read_bytes()
+    engine = b"".join((E.ENGINE / "core" / "runtime" / f).read_bytes() for f in ("cutaway.js", "cutaway-world.js"))
     done, lock = [0], threading.Lock()
 
     def one(i: int) -> bool:

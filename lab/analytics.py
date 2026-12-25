@@ -22,6 +22,7 @@ import topics as T  # noqa: E402
 
 from storage import JOBS  # noqa: E402
 MIN_VIDEOS = 3  # ít hơn thì chưa đủ để rút bài học
+MIN_VIEWS = 30  # video ít lượt xem hơn thì % xem chỉ là ngẫu nhiên, không tính
 
 BASE_METRICS = "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained"
 REACH_METRICS = "videoThumbnailImpressions,videoThumbnailImpressionsClickRate"
@@ -147,9 +148,9 @@ def learn(tid: str, offline: bool = False) -> Path | None:
     cat = T.require(tid)
     if not offline:
         fetch(tid)
-    data = collect(tid)
+    data = [d for d in collect(tid) if (d["stats"].get("views") or 0) >= MIN_VIEWS]  # không để Claude đoán khi chưa có số
     if len(data) < MIN_VIDEOS:
-        log(f"Mới có {len(data)} video có số liệu; cần ít nhất {MIN_VIDEOS} video đã đăng để rút bài học.")
+        log(f"Mới có {len(data)} video đủ {MIN_VIEWS} lượt xem; cần ít nhất {MIN_VIDEOS} video để rút bài học.")
         return None
     out = T.ASSETS / tid / "insights.md"
     old = out.read_text(encoding="utf-8") if out.exists() else "(chưa có)"

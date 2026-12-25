@@ -64,7 +64,7 @@ def inbox(cat: str | None) -> list[tuple[str, str]]:
 def checklist(job: Path) -> list[str]:
     """Các mục '- [ ] ...' trong review.md (biên tập) và qa.md (kiểm tra hình)."""
     items: list[str] = []
-    for name in ("ads.md", "flow-issue.md", "localize.md", "review.md", "qa.md", "sources.md", "dup.md"):
+    for name in ("ads.md", "flow-issue.md", "localize.md", "review.md", "qa.md", "frames.md", "sources.md", "dup.md"):
         f = job / name
         if f.exists():
             for line in f.read_text(encoding="utf-8").splitlines():

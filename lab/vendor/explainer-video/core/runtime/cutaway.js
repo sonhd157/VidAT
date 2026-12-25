@@ -9,6 +9,7 @@
  */
 import * as THREE from "/node_modules/three/build/three.module.js";
 import { clamp, lerp, smoothstep, createRng, Easing } from "./motion.js";
+import { WEATHER, createSky, createSea, createSplash, createBeam, drawRain, drawCard, buildPerson, animatePerson, createLantern, flashAt } from "./cutaway-world.js";
 
 const { PI, sin, cos, abs, floor, max, min, hypot } = Math;
 const TAU = PI * 2;
@@ -76,6 +77,8 @@ const MATS = {
   grass: ["#5F7F4C", 6, plain(0.42), 1, 0.8, "earth"],
   gravel: ["#A79B86", 3, cells(20, 0.2), 1, 1.0, "earth"],
   rock: ["#7F7B72", 7, cells(5, 0.05), 0.96, 1.8, "earth"],
+  skin: ["#E2B391", 1, plain(0.03), 0.72, 0, null],
+  cloth: ["#4A4A48", 0.6, plain(0.1), 0.9, 0.2, null],
   water: ["#2F6F7E", 9, plain(0.22), 0.12, 0.5, null, { transparent: true, opacity: 0.8, metalness: 0.15 }],
 };
 const CAP = { masonry: PALETTE.cut, timber: "#D8963A", earth: PALETTE.earth };
@@ -378,11 +381,14 @@ class Kit {
     const p = this.part("water", { name: "Water", mat: "water" }), s = num(o.size, 60), t = num(o.t, 0.6);
     return p.add(plate(o.round ? circle(0, 0, s / 2, 96) : rect(num(o.x, 0), num(o.z, 0), num(o.w, s), num(o.d, s)), num(o.y, 0), t, arr(o.holes || o.hole).map(holePts)), {}, false);
   }
-  /** Người cao 1,75 m để thấy tỉ lệ. */
+  /** Biển nổi sóng (ngoại cảnh): y mực nước, r bán kính chừa cho đảo đá/chân công trình. */
+  sea(o = {}) { this.ocean = createSea(o); this.scene.add(this.ocean.mesh); }
+  /** Người 1,75 m có mặt, quần áo, tư thế: {x,y,z,ry,pose,mood,coat,hat,beard,woman}. y là mặt sàn. */
   person(o = {}) {
-    const p = this.part("people" + (this.people.length + 1), { name: "Person", mat: "plaster", tint: PALETTE.amber }); this.people.push(p); p.person = true; const c = { x: o.x, y: o.y, z: o.z, ry: o.ry };
-    p.add(latheGeo([[0, 0], [0.17, 0], [0.24, 0.75], [0.25, 1.28], [0.1, 1.46], [0, 1.46]], 20), c);
-    return p.add(latheGeo(Array.from({ length: 11 }, (_, i) => [abs(0.13 * sin(i * PI / 10)), 1.62 - 0.14 * cos(i * PI / 10)]), 18), c);
+    const id = "people" + (this.people.length + 1), p = this.part(id, { name: "Person", mat: "cloth" }), subs = [];
+    const make = (suffix, mat) => { const q = this.part(`${id}_${suffix}`, { name: suffix, mat }); q.person = true; q.body = p; subs.push(q); return q; };
+    p.person = true; p.subs = subs; this.people.push(p); p.rig = buildPerson(p, make, o, this.people.length - 1);
+    return p;
   }
   tree(o = {}) {
     const p = this.part("trees", { name: "Trees", mat: "grass", tint: "#46683F" }), h = num(o.h, 7), r = createRng(Math.round(1000 * (num(o.x, 0) * 3.1 + num(o.z, 0))) + 9);
@@ -391,7 +397,7 @@ class Kit {
     return p;
   }
   /** Đèn ấm trong phòng (tối đa 6), để mặt cắt nhìn rõ bên trong. */
-  lamp(o = {}) { if (this.lamps.length < 6) this.lamps.push({ pos: V(num(o.x, 0), num(o.y, 2), num(o.z, 0)), power: num(o.power, 1), range: num(o.range, 9), color: o.color || "#FFC36B" }); }
+  lamp(o = {}) { if (this.lamps.length < 6) this.lamps.push({ pos: V(num(o.x, 0), num(o.y, 2), num(o.z, 0)), power: num(o.power, 1), range: num(o.range, 9), color: o.color || "#FFB45E" }); }
 }
 
 // ---------------------------------------------------------------- sân khấu
@@ -442,7 +448,7 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
       const [m, tint] = key.split("|"), n = list.reduce((s, g) => s + g.getAttribute("position").count, 0), g = new THREE.BufferGeometry();
       for (const [a, k] of [["position", 3], ["normal", 3], ["uv", 2]]) { const out = new Float32Array(n * k); let o = 0; for (const q of list) { out.set(q.getAttribute(a).array, o); o += q.getAttribute(a).array.length; } g.setAttribute(a, new THREE.BufferAttribute(out, k)); }
       g.computeBoundingBox(); g.computeBoundingSphere(); p.bounds.union(g.boundingBox);
-      const mesh = new THREE.Mesh(g, material(m, tint || undefined)); mesh.castShadow = !mesh.material.transparent; mesh.receiveShadow = true; mesh.renderOrder = mesh.material.transparent ? 60 : 50;
+      const mesh = new THREE.Mesh(g, material(m, tint || undefined)); mesh.castShadow = !mesh.material.transparent; mesh.receiveShadow = !p.noShadow; mesh.renderOrder = mesh.material.transparent ? 60 : 50;
       mesh.userData = { base: mesh.material.color.clone(), opacity: mesh.material.opacity, transparent: mesh.material.transparent, cap: MATS[m][5] };
       p.group.add(mesh); p.meshes.push(mesh);
       if (MATS[m][5]) groupsUsed.add(MATS[m][5]);
@@ -469,11 +475,13 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
   Object.assign(sun.shadow.camera, { left: -ex, right: ex, top: ex, bottom: -ex, near: 0.5, far: ex * 6 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = ex / 1100; sun.shadow.radius = 3;
   scene.add(hemi, sun, sun.target, rim, rim.target);
   const lamps = kit.lamps.map((l) => { const p = new THREE.PointLight(l.color, 0, l.range, 1.6); p.position.copy(l.pos); scene.add(p); return { p, ...l }; });
+  for (const l of lamps) { l.p.shadow.mapSize.set(1024, 1024); l.p.shadow.bias = -0.003; l.p.shadow.normalBias = 0.03; l.p.shadow.radius = 4; l.lantern = createLantern(l.color); l.lantern.position.copy(l.pos); scene.add(l.lantern); }
+  const fill = new THREE.PointLight("#FFC182", 0, 9, 1.6); scene.add(fill);   // bù sáng khi phòng đang quay không có đèn
 
-  // nền phòng trưng bày: chuyển sắc quanh màu kênh
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { a: { value: new THREE.Color(bg) }, n: { value: 0 } },
-    vertexShader: "varying vec2 u; void main(){u=uv; gl_Position=vec4(position.xy,1.,1.);}", fragmentShader: "varying vec2 u; uniform vec3 a; uniform float n; void main(){ float g=1.-smoothstep(0.,.95,distance(u,vec2(.5,.46))); gl_FragColor=vec4(a*mix(.55,2.1-1.1*n,g),1.);}" }));
-  sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+  // nền phòng trưng bày (chuyển sắc quanh màu kênh) hoặc trời mây khi cảnh có thời tiết
+  const skyBox = createSky(bg), sky = skyBox.mesh, sea = kit.ocean || null, splash = createSplash(), beam = createBeam(), extras = [splash.mesh, beam.group, ...(sea ? [sea.mesh] : [])];
+  scene.add(sky, splash.mesh, beam.group);
+  const weatherOf = (shot) => WEATHER[shot.weather] || (sea && shot.weather !== "clear" ? WEATHER.overcast : null);
 
   // ---- lát cắt: tối đa 2 mặt phẳng; mỗi nhóm vật liệu có màu mặt cắt riêng
   const planes = [new THREE.Plane(), new THREE.Plane()], caps = [];
@@ -535,7 +543,7 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
       pos = tgt.clone().add(dirOf(az).multiplyScalar(D * cos(el * RAD))).add(V(0, D * sin(el * RAD), 0));
     } else pos = a.pos.clone().lerp(b.pos, u);
     camera.fov = lerp(a.fov, b.fov, u); camera.position.copy(pos); camera.up.set(0, 1, 0); const dist = pos.distanceTo(tgt);
-    camera.near = max(0.05, dist * 0.02); camera.far = dist + reach * 3 + 50; camera.lookAt(tgt);
+    camera.near = max(0.05, dist * 0.02); camera.far = weatherOf(shot) ? 9000 : dist + reach * 3 + 50; camera.lookAt(tgt);
     camera.setViewOffset(W, H, W / 2 - (area.x0 + area.x1) / 2, H / 2 - (area.y0 + area.y1) / 2, W, H); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
 
     // --- lát cắt
@@ -556,7 +564,7 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
     const grow = arr(shot.build).filter((id) => kit.parts.has(id)), exp = shot.explode ? num(shot.explode.amount ?? shot.explode, 0) : 0, eids = shot.explode && shot.explode.ids ? new Set(arr(shot.explode.ids)) : null;
     for (const p of kit.parts.values()) {
       const base = ["ground", "water", "rock"].includes(p.id); const has = (q) => q.has(p.id) || (p.person && q.has("people")); let vis = !has(hide) && (!show || has(show) || base), y = 0;
-      if (p.person && ((active.n && clipped(p.bounds.getCenter(V(0, 0, 0)))) || exp || grow.length)) vis = false; // người đứng trong phần đã cắt/đang tách thì ẩn
+      if (p.person && ((active.n && clipped((p.body || p).bounds.getCenter(V(0, 0, 0)))) || exp || grow.length)) vis = false; // người đứng trong phần đã cắt/đang tách thì ẩn
       const gi = grow.indexOf(p.id); let g = 1;
       if (gi >= 0) { const s = 0.05 + 0.75 * gi / max(1, grow.length); g = ease((k - s) / (0.75 / max(1, grow.length) * 0.9 + 0.04)); vis = vis && g > 0.002; }
       if (exp && !base && (!eids || eids.has(p.id))) y = exp * radius * 0.45 * ease((k - 0.1) / 0.45) * max(0, (p.bounds.getCenter(V(0, 0, 0)).y - core.min.y) / max(0.1, core.max.y - core.min.y));
@@ -583,12 +591,53 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
     const night = shot.light === "night" ? 1 : 0, camAz = Math.atan2(pos.x - tgt.x, pos.z - tgt.z) / RAD, saz = num(shot.sun, active.n && type !== "level" ? caz + (active.both ? 12 : 38) : camAz + 48), sel = 40;
     const sd = dirOf(saz).multiplyScalar(cos(sel * RAD)).add(V(0, sin(sel * RAD), 0));
     sun.target.position.copy(center); sun.position.copy(center).addScaledVector(sd, ex * 3); rim.position.copy(center).addScaledVector(dirOf(camAz + 170), ex).add(V(0, ex * 0.8, 0)); rim.target.position.copy(center);
-    sun.intensity = night ? 0.5 : 3.6; sun.color.set(night ? "#8FB4E8" : "#FFE2B4"); hemi.intensity = night ? 0.34 : 1.15; sky.material.uniforms.n.value = night;
-    for (const l of lamps) l.p.intensity = l.power * (night ? 46 : 20) * (0.97 + 0.03 * sin(t * 7 + l.pos.x));
+    const wx = weatherOf(shot), inside = indoor(shot);
+    sun.intensity = night ? 0.5 : wx ? wx.sun : 3.6; sun.color.set(night ? "#8FB4E8" : "#FFE2B4"); hemi.intensity = night ? 0.34 : wx ? wx.hemi : 1.15;
+    // --- ngoại cảnh
+    const clock = t + num(shot.clock, 0), su = skyBox.u;
+    su.n.value = night; su.mode.value = wx ? 1 : 0; su.t.value = clock; su.pInv.value.copy(camera.projectionMatrixInverse); su.cw.value.copy(camera.matrixWorld);
+    if (wx) { su.top.value.set(wx.top); su.low.value.set(wx.low); }
+    if (sea) {
+      const w = wx || WEATHER.overcast, u = sea.u; sea.mesh.visible = !!wx; u.t.value = clock; u.rough.value = w.rough; u.deep.value.set(w.sea); u.crest.value.set(w.crest);
+      u.horizon.value.set(w.low); u.night.value = night; u.sunDir.value.copy(sd);
+    }
+    const sp = shot.splash; splash.mesh.visible = !!(sp && sea);
+    if (splash.mesh.visible) {
+      const d = dirOf(num(sp.az, 0)), u = splash.u;
+      // đập vào chân công trình (không phải mép đảo đá, kẻo cột nước đứng tách giữa biển)
+      const foot = Math.min(sea.r > 0 ? sea.r : 1e9, Math.abs(d.x) * (mainBox.max.x - mainBox.min.x) / 2 + Math.abs(d.z) * (mainBox.max.z - mainBox.min.z) / 2 + 0.3);
+      u.base.value.set(hub.x, sea.y, hub.z).addScaledVector(d, foot); u.dir.value.copy(d); u.height.value = clamp(num(sp.height, 10), 1, 60);
+      u.t.value = t; u.t0.value = clamp(num(sp.t, 0.15), 0, 0.9) * dur; u.px.value = H / (2 * Math.tan(camera.fov * RAD / 2));
+    }
+    const bm = shot.beam; beam.group.visible = !!(bm && Array.isArray(bm.at));
+    if (beam.group.visible) { beam.group.position.set(...bm.at); beam.group.scale.setScalar(clamp(num(bm.len, radius * 4), 5, 600)); beam.group.rotation.y = clock * TAU / 9; beam.u.a.value = night || shot.weather === "storm" ? 0.42 : 0.16; }
+    // trong phòng: người đứng sát máy, chắn khung thì ẩn (xét cả đầu và cuối cảnh để không chớp tắt giữa chừng)
+    if (inside) { const ends = [keys[0], keys[keys.length - 1]].map((q) => camAt(q));
+      for (const p of kit.parts.values()) if (p.person) { const c = (p.body || p).bounds.getCenter(V(0, 0, 0));
+        if (ends.some((e) => Math.hypot(c.x - e.pos.x, c.z - e.pos.z) < Math.min(1.7, 0.55 * e.pos.distanceTo(e.tgt)) && Math.abs(c.y - e.tgt.y) < 2.5)) p.group.visible = false; } }
+    // người cử động: đầu, mắt, miệng, tay
+    for (const p of kit.people) { for (const q of p.subs) q.group.visible = p.group.visible; animatePerson(p.rig, clock); }
+    const flash = shot.weather === "storm" ? flashAt(t, shot.strikes) : 0;
+    su.flash.value = flash; if (sea) sea.u.flash.value = flash;
+    hemi.intensity += flash * (inside ? 0.5 : 2.2); rim.intensity = inside ? 0.12 : 0.9;
+    let near = null;
+    if (inside) { // trong phòng: nến và đèn là nguồn chính, góc tối dần, một đèn đổ bóng
+      sun.intensity = 0.06; hemi.intensity = 0.36 + flash * 0.5;
+      near = lamps.reduce((b, l) => (!b || l.pos.distanceTo(tgt) < b.pos.distanceTo(tgt) ? l : b), null);
+      if (near && near.pos.distanceTo(tgt) > 6) near = null;
+    }
+    const flick = (l) => 0.93 + 0.04 * sin(clock * 9 + l.pos.x * 3) + 0.03 * sin(clock * 23 + l.pos.y);
+    for (const l of lamps) { l.p.castShadow = l === near; l.p.intensity = l.power * (inside ? 13 : night ? 46 : wx ? 30 : 20) * flick(l); }
+    fill.intensity = inside && !near ? 9 : 0; fill.position.set(tgt.x + 0.7, tgt.y + 1.5, tgt.z + 0.7);
+    post.uniforms.amount.value = inside ? 3.0 : 2.2; post.uniforms.dim.value = inside ? 1.25 : 0.75;
 
     return { k, dist };
   }
+  // máy đứng trong công trình: không có mưa, giảm phơi sáng để tường không cháy sáng
+  const indoor = (shot) => arr(shot.cam).some((q) => Array.isArray(q.pos) && q.pos[0] > core.min.x && q.pos[0] < core.max.x && q.pos[2] > core.min.z && q.pos[2] < core.max.z);
   function render(shot, t, dur) {
+    renderer.toneMappingExposure = indoor(shot) ? 0.92 : 1.0;
+    if (shot.card) { drawCard(stage, shot.card, clamp(t / max(0.1, dur), 0, 1), W, H); return; }
     const marks = anchors(shot, dur), { k, dist } = pose(shot, t, dur);
     renderer.setRenderTarget(rt); renderer.clear(true, true, true); renderer.render(scene, camera);
     renderer.setRenderTarget(null); post.uniforms.pInv.value.copy(camera.projectionMatrixInverse); post.uniforms.pMat.value.copy(camera.projectionMatrix); post.uniforms.radius.value = clamp(dist * 0.035, 0.12, 2.2);
@@ -613,7 +662,7 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
       if (Array.isArray(l.at)) { out[li] = V(...l.at); return; }
       const p = kit.parts.get(l.part); if (!p) { warns.push(`nhãn "${l.text}": không có phần "${l.part}"`); return; }
       const kl = clamp(num(l.t, 0.3), 0, 0.9); pose(shot, dur * (kl + (1 - kl) * 0.55), dur);
-      const saved = [], hiddenObjs = [sky, ...caps.map((c) => c.cap)].map((o) => [o, o.visible]); hiddenObjs.forEach(([o]) => (o.visible = false));
+      const saved = [], hiddenObjs = [sky, ...extras, ...lamps.map((l) => l.lantern), ...caps.map((c) => c.cap)].map((o) => [o, o.visible]); hiddenObjs.forEach(([o]) => (o.visible = false));
       for (const { stencils } of caps) for (const { s } of stencils) { hiddenObjs.push([s, s.visible]); s.visible = false; }
       for (const q of ids) for (const m of q.meshes) { saved.push([m, m.material]); q.idMat.clippingPlanes = m.material.clippingPlanes; q.idMat.clipIntersection = m.material.clipIntersection; if (m.material.transparent && q !== p) { hiddenObjs.push([m, m.visible]); m.visible = false; } m.material = q.idMat; }
       const sh = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(idRT); renderer.setClearColor(0, 1); renderer.clear(true, true, true); renderer.render(scene, camera);
@@ -650,6 +699,7 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
   }
   function overlay(shot, k, t, marks) {
     const { ctx } = stage, S = W > H ? 1 : 1.12, placed = [];
+    const wx = weatherOf(shot); if (wx && !indoor(shot)) drawRain(ctx, W, H, t + num(shot.clock, 0), wx.rain);
     ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
     // đường đi (người, nước, khói, lực): mũi tên chạy dọc đường
     const path = shot.path; if (path && arr(path.pts).length > 1) {
@@ -694,5 +744,5 @@ export function createCutaway(stage, { build, view = {}, bg = PALETTE.bg } = {})
     stage.drawText(text, x + w / 2, y + h / 2 + size * 0.36, { size, weight: 700, family: FONT, color: onLine ? "#16241F" : PALETTE.cream, align: "center", alpha: al });
   }
 
-  return { render, kit, THREE, warns, info: () => ({ tris: Math.round(kit.tris), size: core.getSize(V(0, 0, 0)).toArray().map((x) => +x.toFixed(2)), parts: [...kit.parts.values()].map((p) => ({ id: p.id, name: p.name, min: p.bounds.min.toArray().map((x) => +x.toFixed(2)), max: p.bounds.max.toArray().map((x) => +x.toFixed(2)) })) }) };
+  return { render, kit, THREE, warns, info: () => ({ tris: Math.round(kit.tris), size: core.getSize(V(0, 0, 0)).toArray().map((x) => +x.toFixed(2)), parts: [...kit.parts.values()].filter((p) => !p.body).map((p) => ({ id: p.id, name: p.name, min: p.bounds.min.toArray().map((x) => +x.toFixed(2)), max: p.bounds.max.toArray().map((x) => +x.toFixed(2)) })) }) };
 }

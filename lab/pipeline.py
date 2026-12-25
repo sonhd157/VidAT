@@ -33,7 +33,7 @@ import topics as T  # noqa: E402
 import progress  # noqa: E402
 SKELETON = ROOT / "skeleton"
 HF_VERSION = "0.10.50"
-STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "sources", "meta", "ads", "publish"]
+STAGES = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "frames", "thumb", "kit", "seo", "sources", "meta", "ads", "publish"]
 MUSIC = ROOT / "music"  # nhạc nền tùy chọn (mp3/m4a): music/<id chủ đề>/ hoặc music/
 GAP = 0.25  # giây nghỉ giữa các cảnh
 VOICES = {"vi": "vi-VN-HoaiMyNeural", "en": "en-US-AriaNeural"}
@@ -731,10 +731,23 @@ def master_audio(job: Path, args) -> Path:
         chains.append("[m][sc]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=400[md]")
         mixes.append("[md]")
         sc_used = True
+    # 3D cắt lớp có ngoại cảnh: gió, mưa, sóng, sấm khớp từng cú máy (ambience.py); tự nhỏ lại khi có lời
+    amb = None
+    if cutaway.active(args) and not getattr(args, "no_sfx", False):
+        import ambience
+        try:
+            amb = ambience.build(job, [t["start"] for t in tms], total, job / "ambience.wav")
+        except Exception as e:  # noqa: BLE001
+            log(f"  chưa tạo được âm thanh ngoại cảnh: {str(e)[:160]}")
+    if amb:
+        idx = inputs.count("-i")
+        inputs += ["-i", str(amb)]
+        chains.append(f"[{idx}:a]volume=0.62[amb];[amb][sca]sidechaincompress=threshold=0.04:ratio=2.5:attack=30:release=600[ambd]")
+        mixes.append("[ambd]")
     # whoosh: Shorts mỗi lần chuyển cảnh; video dài chỉ khi sang chương mới (50 cảnh mà whoosh liên tục sẽ gây mệt)
     at = [tm["start"] for k, (sc, tm) in enumerate(zip(script["scenes"], tms))
           if k > 0 and (not long or sc.get("chapter"))]
-    if at and not getattr(args, "no_sfx", False):
+    if at and not amb and not getattr(args, "no_sfx", False):
         idx = inputs.count("-i")
         inputs += ["-i", str(whoosh())]
         vol = 0.22 if long else 0.32
@@ -744,7 +757,8 @@ def master_audio(job: Path, args) -> Path:
             chains.append(f"[w{k}]adelay={d}|{d}[wd{k}]")
         chains.append("".join(f"[wd{k}]" for k in range(len(at))) + f"amix=inputs={len(at)}:normalize=0[sfx]")
         mixes.append("[sfx]")
-    head = "[0:a]asplit=2[v][sc]" if sc_used else "[0:a]anull[v]"
+    taps = ["[v]"] + (["[sc]"] if sc_used else []) + (["[sca]"] if amb else [])
+    head = "[0:a]" + ("aformat=channel_layouts=stereo," if amb else "") + (f"asplit={len(taps)}" if len(taps) > 1 else "anull") + "".join(taps)
     fc = ";".join([head] + chains + ["".join(mixes) + f"amix=inputs={len(mixes)}:normalize=0:duration=longest,"
                                                        f"atrim=0:{total}[o]"])
     raw = job / "mix-raw.wav"
@@ -755,15 +769,15 @@ def master_audio(job: Path, args) -> Path:
     if not mixed:
         log(f"  trộn âm thanh lỗi, dùng giọng đọc trơn: {r.stderr[:200]}")
         raw = job / "narration.mp3"
-        m, at = None, []
+        m, at, amb = None, [], None
     ok = loudnorm(raw, out)
     if raw.name == "mix-raw.wav":
         raw.unlink(missing_ok=True)
     if not ok:
         log("  chưa chuẩn hóa được âm lượng, dùng bản trộn gốc")
         return out if out.exists() else job / "narration.mp3"
-    log(f"  âm thanh: -14 LUFS" + (f", nhạc {m.name}" if m else ", chưa có nhạc (thả file vào music/)")
-        + (f", {len(at)} whoosh" if at and not getattr(args, 'no_sfx', False) else ""))
+    log(f"  âm thanh: -14 LUFS" + (f", nhạc {m.name}" if m else ", chưa có nhạc (thả file vào music/)") + (", có ngoại cảnh" if amb else "")
+        + (f", {len(at)} whoosh" if at and not amb and not getattr(args, 'no_sfx', False) else ""))
     return out
 
 
@@ -1318,9 +1332,34 @@ def docker_sees(proj: Path) -> bool:
 STAGE_DIR = ROOT / ".render-stage"  # ổ của mã nguồn (Docker luôn thấy), xóa sau mỗi lần render
 
 
+def render_fast(job: Path, proj: Path, args) -> bool:
+    """3D cắt lớp: ghép cảnh bằng ffmpeg + NVENC (ffrender.py), vài phút thay vì hơn nửa tiếng. Lỗi thì render như cũ."""
+    if not cutaway.active(args):
+        return False
+    import ffrender
+
+    n = len(json.loads((job / "timing.json").read_text(encoding="utf-8"))["scenes"])
+    if not ffrender.usable(proj, n):
+        return False
+    log("Render bằng ffmpeg...")
+    try:
+        final = ffrender.render(job, proj, proj / "out" / "final.mp4", log=log, progress=lambda f, d: progress.step(job, f, d))
+    except Exception as e:  # noqa: BLE001
+        log(f"  render nhanh lỗi ({str(e)[:250]}), chuyển sang HyperFrames")
+        return False
+    dest = job / f"{job.name}.mp4"
+    shutil.copy(final, dest)
+    (job / "render.json").write_text(json.dumps({"mode": "final", "at": datetime.now().isoformat(timespec="seconds")}),
+                                     encoding="utf-8")
+    log(f"MP4: {dest} ({dest.stat().st_size / 1024:.0f} KB, {ffprobe_duration(dest):.1f}s)")
+    return True
+
+
 def stage_render(job: Path, args) -> None:
     proj = job / "project"
     (proj / "out").mkdir(exist_ok=True)
+    if render_fast(job, proj, args):
+        return
     mode = [] if args.no_docker else ["--docker"]
     log("Render" + (" bằng Docker..." if mode else " local..."))
     work = proj
@@ -1488,6 +1527,19 @@ def chapters(script: dict, timing: dict) -> list[str]:
     if len(marks) < 3:
         return []
     return [f"{t // 60:02d}:{t % 60:02d} {name}" for t, name in marks]
+
+
+def stage_frames(job: Path, args) -> None:
+    """Soát khung hình của MP4 (chữ đè, khung trống, hình lỗi) -> frames.md vào checklist duyệt (gate.py)."""
+    if getattr(args, "no_qa", False):
+        log("Bỏ qua soát khung hình (--no-qa)")
+        return
+    import gate
+
+    try:
+        gate.run(job, log=log)
+    except Exception as e:  # noqa: BLE001  (soát hình lỗi không được làm hỏng video đã dựng)
+        log(f"  không soát được khung hình: {str(e)[:200]}")
 
 
 def stage_kit(job: Path, args) -> None:
@@ -1681,7 +1733,7 @@ def stage_ads(job: Path, args) -> None:
 
 
 FUNCS = {"script": stage_script, "review": stage_review, "tts": stage_tts, "media": stage_media, "qa": stage_qa, "compose": stage_compose,
-         "check": stage_check, "render": stage_render, "thumb": stage_thumb, "kit": stage_kit, "seo": stage_seo, "sources": stage_sources,
+         "check": stage_check, "render": stage_render, "frames": stage_frames, "thumb": stage_thumb, "kit": stage_kit, "seo": stage_seo, "sources": stage_sources,
          "meta": stage_meta, "ads": stage_ads,
          "publish": stage_publish}
 

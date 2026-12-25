@@ -53,7 +53,7 @@ STAGES = ["script", "tts", "media", "compose", "check", "render", "meta"]
 FMT_CHOICES = {"Shorts 9:16 (~30-45 giây)": "short", "Video dài 16:9 (có chương, thumbnail)": "long"}
 VISUAL_CHOICES = {"Ảnh Flow + hiệu ứng (0 credit)": "image", "Chủ yếu clip Flow (tốn credit)": "video"}
 STAGE_VI = {"script": "Kịch bản", "review": "Biên tập/kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip Flow", "qa": "Kiểm tra hình AI",
-            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO", "sources": "Kiểm chứng nguồn",
+            "compose": "Dựng", "check": "Kiểm tra", "render": "Render", "frames": "Soát khung hình", "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO", "sources": "Kiểm chứng nguồn",
             "meta": "Metadata",
             "publish": "Đăng"}
 PRIVACY_CHOICES = {"Riêng tư (để tự duyệt)": "private", "Không công khai (ai có link mới xem)": "unlisted",
@@ -1628,6 +1628,46 @@ def dash_fetch(cat):
     yield "\n".join(out[-6:]), tbl, summ
 
 
+def weekly_view():
+    import weekly
+
+    return weekly.last()
+
+
+def weekly_run():
+    import weekly
+
+    yield "⏳ Đang lấy số liệu các kênh (vài phút)..."
+    try:
+        yield weekly.build(log=lambda *_: None)
+    except BaseException as e:  # noqa: BLE001
+        yield f"⛔ Làm báo cáo lỗi: {e}\n\n" + weekly.last()
+
+
+def affiliate_preview(cat):
+    import affiliate
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    try:
+        return affiliate.preview_md(cat)
+    except BaseException as e:  # noqa: BLE001
+        return f"⛔ {e}"
+
+
+def affiliate_apply(cat):
+    import affiliate
+
+    if not T.get(cat):
+        return "⛔ Chọn chủ đề chính trước."
+    out = []
+    try:
+        n = affiliate.apply(cat, log=out.append)
+    except BaseException as e:  # noqa: BLE001
+        return f"⛔ {e}\n\n" + "\n".join(out)
+    return f"✅ Đã chèn link vào {n} video.\n\n" + "\n".join(f"- {x.strip()}" for x in out)
+
+
 def money_view(cat):
     import growth
 
@@ -2361,6 +2401,11 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             import dashboard as _D
             d_tab = gr.Dataframe(headers=_D.COLS, interactive=False, wrap=True)
             d_ref.click(dash_view, cat_sel, [d_tab, d_sum])
+            with gr.Accordion("Báo cáo tuần (mọi kênh): số liệu và việc cần bạn bấm", open=True):
+                gr.Markdown("Hàng đợi qua đêm tự làm mỗi 7 ngày. Báo cáo không tự đổi gì trên YouTube.")
+                w_go = gr.Button("Làm báo cáo tuần", variant="primary")
+                w_md = gr.Markdown(weekly_view())
+                w_go.click(weekly_run, None, w_md, concurrency_id="youtube")
             d_fetch.click(dash_fetch, cat_sel, [d_msg, d_tab, d_sum], concurrency_id="youtube")
             cat_sel.change(dash_view, cat_sel, [d_tab, d_sum])
 
@@ -2373,6 +2418,17 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
             m_up = gr.Button("Cập nhật số liệu từ YouTube", variant="primary")
             m_md = gr.Markdown()
             m_up.click(money_update, cat_sel, m_md, concurrency_id="youtube")
+            with gr.Accordion("Affiliate: chèn link của bạn vào video dài đã đăng", open=False):
+                gr.Markdown("Khớp từ khóa với lời đọc, thêm link và câu công khai vào cuối mô tả. Chỉ video dài (link trong "
+                            "mô tả Shorts không bấm được). Link có `{video}` (vd `?sub_id={video}`) sẽ nhận mã riêng từng "
+                            "video để đối chiếu hoa hồng.")
+                with gr.Row():
+                    af_see = gr.Button("Xem trước")
+                    af_do = gr.Button("Chèn vào video đã đăng", variant="primary")
+                af_pre = gr.Markdown()
+                af_see.click(affiliate_preview, cat_sel, af_pre, concurrency_id="youtube")
+                af_do.click(affiliate_apply, cat_sel, af_pre, concurrency_id="youtube")
+                cat_sel.change(lambda _: "", cat_sel, af_pre)
             cat_sel.change(money_view, cat_sel, m_md)
             with gr.Accordion("Kiểm tra rập khuôn (nên chạy trước khi xin bật kiếm tiền, và mỗi tháng)", open=False):
                 gr.Markdown("YouTube không cho kiếm tiền kênh có video **cùng một khuôn**, chỉ khác nhau qua loa (chính sách "
@@ -2516,6 +2572,7 @@ with gr.Blocks(title="VidAT - Tạo video ngắn") as demo:
                 af_tab = gr.Dataframe(headers=["Tên sản phẩm", "Link affiliate", "Từ khóa (cách nhau dấu phẩy)"],
                                       datatype=["str", "str", "str"], value=[["", "", ""]], interactive=True,
                                       column_count=(3, "fixed"), row_count=(1, "dynamic"))
+                gr.Markdown("Muốn biết video nào ra đơn: thêm `{video}` vào tham số theo dõi của link, vd `?sub_id={video}`.")
                 af_save = gr.Button("Lưu link")
                 af_msg = gr.Markdown()
             with gr.Accordion("Bài học từ số liệu kênh (YouTube Analytics)", open=False):

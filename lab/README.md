@@ -427,6 +427,16 @@ xem nhất để làm phần 2, nhắc quy tắc đăng đều từ 2027).
 
 **Hẹn giờ khi đăng từ Thư viện:** để trống ô hẹn giờ thì nút đăng tự chọn khung trống theo lịch kênh (bỏ tích **Tự hẹn giờ** nếu muốn để riêng tư vô thời hạn). Short cắt từ video dài luôn được hẹn sau video gốc.
 
+## Kiếm tiền và kiểm soát chất lượng
+
+- **Soát khung hình** (bước `frames`, sau render): Claude xem tối đa 30 khung của MP4, báo chữ đè, chữ bị cắt, khung
+  trống, hình lỗi kèm mốc thời gian; các mục này vào checklist tab Duyệt. Chạy tay: `python gate.py <job> --force`.
+  Đăng thẳng từ Thư viện không qua checklist: xem `jobs/<video>/frames.md` trước.
+- **Affiliate theo video**: link có `{video}` (vd `?sub_id={video}`) nhận mã riêng từng video (`link-codes.json`). Tab
+  **Kiếm tiền**: *Xem trước* / *Chèn vào video đã đăng* (chỉ video dài, kèm câu công khai, chỉ khi bạn bấm).
+- **Báo cáo tuần** (tab **Thống kê**, `python weekly.py`, hàng đợi tự làm mỗi 7 ngày): lượt xem, % xem, điểm bỏ đi và
+  việc cần bạn bấm, cho mọi kênh. Bài học cho kịch bản chỉ rút khi có ít nhất 3 video đủ 30 lượt xem.
+
 ## Phụ đề ngôn ngữ khác và bản ngôn ngữ khác (`subs.py`, `localize.py`)
 
 ### Chỉ thêm phụ đề (không tạo video hay kênh mới)
@@ -781,3 +791,12 @@ E:\PYTHON\python.exe -m venv venv-vieneu
 - Giao diện Flow thay đổi thì bộ chọn nút trong `flow_client.py` có thể cần sửa.
 - Edge TTS là dịch vụ không chính thức, hay lỗi 1006 theo đợt; chế độ `auto` tự chuyển sang Piper.
 - Tắt telemetry của HyperFrames (`DO_NOT_TRACK`) đã được đặt trong script.
+
+## Video 3D cắt lớp: âm thanh, ghép hình, card đồ họa
+
+- Ngoại cảnh (`ambience.py`): tiếng gió, mưa, sóng, sấm, lửa do mã tổng hợp, tự nhỏ khi có lời đọc. Chỉ có khi cảnh
+  có biển hoặc thời tiết xấu. Tắt: `--no-sfx`.
+- Ghép hình (`ffrender.py`): video cắt lớp không in chữ nên ghép thẳng bằng ffmpeg (khoảng 4 phút cho video 11 phút,
+  không zoom nhẹ). Lỗi thì tự quay về HyperFrames. Tắt: `VIDAT_FFMPEG_RENDER=0`.
+- Cảnh 3D dựng bằng card đồ họa rời (tắt: `VIDAT_GPU=0`). `VIDAT_CODE3D_WORKERS` đặt số cảnh dựng cùng lúc (mặc định 3).
+- Mã hóa bằng NVENC cần driver NVIDIA 610 trở lên; thấp hơn thì dùng `libx264`.

@@ -43,6 +43,7 @@ DEFAULTS: dict[str, tuple[str, str, str, str]] = {
     "thumb": ("Thumbnail", "sonnet", "low", "chữ ngắn, chọn ảnh"),
     "kit": ("Bộ kiếm tiền (bình luận ghim, PDF)", "sonnet", "low", "viết ngắn theo mẫu"),
     "seo": ("SEO video (từ khóa, tiêu đề, tags)", "sonnet", "low", "theo mẫu, có dữ liệu gợi ý"),
+    "frames": ("Soát khung hình trước khi đăng", "sonnet", "medium", "đọc ảnh; chỉ báo lỗi người xem nhận ra"),
     "ads": ("Kiểm tra thân thiện quảng cáo", "sonnet", "medium", "đọc kỹ chính sách; sai thì mất tiền quảng cáo"),
     "revise": ("Sửa theo ghi chú người duyệt", "sonnet", "medium", "sửa đúng chỗ, giữ phần còn lại"),
     "shorts": ("Cắt Shorts từ video dài", "sonnet", "low", "chọn đoạn hay"),
@@ -62,7 +63,7 @@ DEFAULTS: dict[str, tuple[str, str, str, str]] = {
 }
 
 # module gọi analyzer.ask_claude -> tác vụ (khi chỗ gọi không ghi rõ task)
-MODULE_TASK = {"adsafe": "ads", "analytics": "learn", "analyzer": "analyze", "audit": "audit", "byproducts": "byproducts",
+MODULE_TASK = {"gate": "frames", "adsafe": "ads", "analytics": "learn", "analyzer": "analyze", "audit": "audit", "byproducts": "byproducts",
                "cast": "cast", "comments": "comments", "groups": "profile", "localize": "localize", "monetize": "kit",
                "niche": "niche", "optimize": "optimize", "planner": "plan", "revise": "revise", "seo": "seo",
                "seo_site": "seo_site", "shorts_from_long": "shorts", "thumbmaker": "thumb", "motion": "motion",

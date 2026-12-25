@@ -15,9 +15,10 @@ from storage import JOBS
 
 LABELS = {"script": "Viết kịch bản", "review": "Biên tập, kiểm chứng", "tts": "Giọng đọc", "media": "Ảnh/clip",
           "qa": "Kiểm tra hình", "compose": "Dựng khung", "check": "Kiểm tra dựng", "render": "Render video",
+          "frames": "Soát khung hình",
           "thumb": "Thumbnail", "kit": "Bộ kiếm tiền", "seo": "SEO", "sources": "Nguồn", "meta": "Mô tả đăng",
           "ads": "Kiểm tra quảng cáo", "publish": "Đăng"}
-WEIGHT = {"script": 6, "review": 5, "tts": 8, "media": 30, "qa": 3, "compose": 5, "check": 3, "render": 30,
+WEIGHT = {"script": 6, "review": 5, "tts": 8, "media": 30, "qa": 3, "compose": 5, "check": 3, "render": 30, "frames": 2,
           "thumb": 2, "kit": 2, "seo": 2, "sources": 2, "meta": 1, "ads": 1, "publish": 1}
 STALE_S = 6 * 3600  # không cập nhật quá lâu thì coi như treo/đã chết
 
@@ -168,7 +169,7 @@ def banner() -> str:
             f'<b>🎬 Đang dựng {len(rows)} video</b>{"".join(rows)}</div>')
 
 
-ORDER = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "thumb", "kit", "seo", "sources", "meta", "ads",
+ORDER = ["script", "review", "tts", "media", "qa", "compose", "check", "render", "frames", "thumb", "kit", "seo", "sources", "meta", "ads",
          "publish"]
 
 
@@ -199,6 +200,8 @@ def stage_states(slug: str) -> dict:
     except (OSError, ValueError):
         jd = {}
     ok = set((d.get("ok") or {}).keys()) if "ok" in d else set(_infer_done(job))
+    if "meta" in ok:  # video dựng trước khi có bước soát khung hình: không coi là còn dang dở
+        ok.add("frames")
     st = {s: ("done" if s in ok else "todo") for s in ORDER}
     why, resume = "", None
     wc, err = jd.get("waiting_claude") or {}, jd.get("last_error") or {}

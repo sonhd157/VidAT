@@ -9,7 +9,7 @@ Chiến lược kiếm tiền, lộ trình và các việc hoãn: `lab/STRATEGY.
 
 - Giao diện: Gradio `lab/app.py` (http://127.0.0.1:7860), chạy qua `lab/launcher.py` (mã thoát 75 = khởi động lại).
 - Pipeline: `lab/pipeline.py`, các bước
-  `script, review, tts, media, qa, compose, check, render, thumb, kit, seo, sources, meta, ads, publish`.
+  `script, review, tts, media, qa, compose, check, render, frames, thumb, kit, seo, sources, meta, ads, publish`.
   Chạy lại một bước: `venv\Scripts\python.exe pipeline.py --slug <job> --only-stage <bước>` hoặc `--from-stage`.
 - Viết nội dung bằng `claude -p` (gói Claude Code của người dùng), hàm `analyzer.ask_claude` / `ask_claude_text`.
   Lệnh `claude -p` dựng ở `llm.cmd(task, ...)`: model + effort theo từng tác vụ (bảng `llm.DEFAULTS`, người dùng sửa ở
@@ -109,6 +109,25 @@ Commit trên máy chưa push: xem `git log origin/main..`.
   hoạch nên kiểm tra số đo công khai; trong kế hoạch 24/12, Krak des Chevaliers và Petra còn thiếu số đo bên trong
   (ghi ở cột Lý do), cần tìm bản vẽ hoặc thay.
 - Facebook: khuyên mở một Page cho Sống Khỏe Sống An trước; người dùng tự tạo app và token. Chưa thử với Page thật.
+
+### Kiếm tiền và kiểm soát (người dùng duyệt 24/12/2026: ý 1, 2, 3)
+- `gate.py` (bước `frames`, task `frames`): soát khung hình MP4 -> `frames.md` trong checklist. Thử trên 2 Shorts (0 lỗi)
+  và 1 video dài (3 lỗi, đều đúng khi xem lại).
+- `affiliate.py`: mã `{video}`, chèn link vào video dài đã đăng (chỉ khi bấm). Chưa kênh nào khai báo link; mới thử với
+  link giả và YouTube giả.
+- `weekly.py`: báo cáo tuần, chạy trong hàng đợi mỗi 7 ngày. `analytics.learn` chỉ tính video >= 30 lượt xem (trước đó
+  từng viết "bài học" khi chưa có số; các file đó đã đổi tên `insights.khong-so-lieu.md`).
+
+### Bài học vận hành (25/12/2026)
+- Video 3D cắt lớp: vỏ phòng muốn nhìn vào trong không được nằm trong `cut.keep` (đã ghi vào `SHOT_DOC`). `gate.py` chỉ
+  xem 30 khung và không bắt lỗi "không nhìn được bên trong": trước khi dựng lại, xem một khung của MỌI cảnh.
+- Sửa cú máy trong `code3d/shots.json` thì chỉ cảnh đổi được dựng lại; sửa mã bộ dựng thì dựng lại toàn bộ.
+- Thay video đã hẹn giờ: tải bản mới trước, thành công mới gỡ lịch bản cũ; đổi link trong Shorts còn giữ lại.
+- YouTube chặn đăng sau khoảng 10 video/kênh trong một ngày (suy ra từ một lần, chưa chắc là giới hạn 24 giờ): đừng dồn
+  quá nhiều video của một kênh vào một ngày.
+- `ffrender.py` ghép video cắt lớp bằng ffmpeg (~4 phút thay vì ~36 phút HyperFrames/Docker). NVENC cần driver NVIDIA >= 610.
+- Máy 15,7 GB: dựng 3D 3 cảnh cùng lúc là an toàn; việc dài chạy bằng tiến trình tách rời, vì tác vụ nền của Claude Code
+  bị dừng khi máy sắp hết RAM.
 
 ### Hoãn (đã ghi trong STRATEGY.md, không làm khi chưa được yêu cầu)
 Duyệt qua Telegram bot; người dẫn chuyện cố định bằng Veo; nhiều rãnh âm thanh trong một video; cảnh quay thật của

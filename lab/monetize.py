@@ -103,8 +103,10 @@ def build_kit(job: Path, cat: dict | None, *, log, ask_claude) -> dict:
         log("  nhóm nội dung của kênh không gắn bán hàng: bỏ qua link affiliate")
     if kit["affiliate"]:
         log(f"  affiliate: {len(kit['affiliate'])} link của bạn khớp nội dung")
+        import affiliate
         import links
 
+        kit["affiliate"] = affiliate.with_codes(cat.get("id"), job.name, kit["affiliate"])
         kit["affiliate"] = links.shorten(cat.get("id"), job.name, kit["affiliate"], script.get("title", ""), log=log)
     elif script.get("products"):
         log("  chưa có link affiliate nào khớp (khai báo link ở tab Chủ đề chính > Kiếm tiền)")
